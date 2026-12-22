@@ -1,0 +1,1155 @@
+// 편집 창
+#include <windows.h>
+
+#include <dwmapi.h>
+#include <windowsx.h>
+
+#include <cmath>
+#include <cwctype>
+
+#include "app.h"
+
+namespace dd {
+using std::to_wstring;
+using std::wstring;
+
+static std::optional<double> number(const wstring& s0) {
+    wstring s = s0;
+    std::erase_if(s, [](wchar_t c) { return std::iswspace(c) || c == L','; });
+    if (s.empty()) return {};
+    wchar_t* e = nullptr;
+    double v = std::wcstod(s.c_str(), &e);
+    if (*e || !std::isfinite(v) || std::fabs(v) > 1e7) return {};
+    return v;
+}
+static wstring size(int w, int h) { return to_wstring(w) + L" × " + to_wstring(h); }
+static wstring ch(wchar_t c) { return wstring(1, c); }
+static wstring keyHint() { return L"반응이 없으면 다른 프로그램이 쓰는 키일 수 있습니다. 다른 키를 눌러 보세요."; }
+
+// ---- 창 ----
+bool Editor::open() {
+#ifdef DD_TEST_HOOKS
+    const wchar_t* cls = L"duruduru-test.editor";
+#else
+    const wchar_t* cls = L"duruduru.editor";
+#endif
+    if (!create(cls, L"duruduru", WS_OVERLAPPEDWINDOW, 0, nullptr, false)) return false;
+    RECT k{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &k, 0);
+    float s = scale();
+    int W = std::min<int>(k.right - k.left - 20, std::lround(1280 * s)), H = std::min<int>(k.bottom - k.top - 20, std::lround(780 * s));
+    SetWindowPos(h_, nullptr, k.left + (k.right - k.left - W) / 2, k.top + (k.bottom - k.top - H) / 2, W, H, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return true;
+}
+void Editor::show() {
+#ifdef DD_TEST_HOOKS
+    SetWindowPos(h_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+#else
+    ShowWindow(h_, IsIconic(h_) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(h_);
+#endif
+    redraw();
+}
+void Editor::frontAfterApply() {
+#ifndef DD_TEST_HOOKS
+    if (visible() && !IsIconic(h_)) SetWindowPos(h_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE), SetForegroundWindow(h_);
+#endif
+}
+LRESULT Editor::onMessage(UINT m, WPARAM w, LPARAM l) {
+    auto pad = [&] { UINT d = (UINT)dpi_; return GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d); };
+    switch (m) {
+        case WM_NCCALCSIZE:
+            if (w) {  // 위쪽 제목 표시줄만 직접 그리고 나머지 테두리와 그림자는 Windows 기본값 사용
+                auto p = (NCCALCSIZE_PARAMS*)l;
+                LONG top = p->rgrc[0].top;
+                DefWindowProcW(h_, m, w, l);
+                p->rgrc[0].top = IsZoomed(h_) ? top + pad() : top;
+                return 0;
+            }
+            break;
+        case WM_NCHITTEST: {
+            LRESULT r = DefWindowProcW(h_, m, w, l);
+            if (r != HTCLIENT) return r;
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ScreenToClient(h_, &p);
+            if (!IsZoomed(h_) && p.y < pad() * 2 / 3) return HTTOP;
+            return caption_.has({p.x / scale(), p.y / scale()}) ? HTCAPTION : HTCLIENT;
+        }
+        case WM_GETMINMAXINFO: {
+            auto i = (MINMAXINFO*)l;
+            i->ptMinTrackSize = {std::lround(940 * scale()), std::lround(560 * scale())};
+            return 0;
+        }
+        case WM_ACTIVATE:
+            if (LOWORD(w) == WA_INACTIVE) g_app->stopCapture();
+            break;
+        case WM_CLOSE: closeEdit(true), g_app->closeEditor(); return 0;
+        case WM_LBUTTONDOWN:
+            if (!g_app->capId.empty()) g_app->stopCapture();
+            break;
+        case WM_SIZE:
+            if (w == SIZE_MINIMIZED) freeGraphics();
+            break;
+    }
+    return base(m, w, l);
+}
+bool Editor::onKey(UINT vk) {
+    App& A = *g_app;
+    if (!A.capId.empty()) { if (vk == VK_ESCAPE) A.stopCapture(); return true; }
+    if (A.dlg.type != Dialog::None) {
+        if (vk == VK_ESCAPE) { A.dlg = {}; return true; }
+        return false;
+    }
+    if (vk == VK_ESCAPE && A.draw) { A.draw = false; return true; }
+    bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    if (ctrl && vk == 'S') { if (A.book.dirty()) A.save(); return true; }
+    if (focused() == L"canvas") {
+        Area* a = A.area(A.sel);
+        if (!a) return false;
+        int st = GetKeyState(VK_SHIFT) < 0 ? 10 : 1;
+        switch (vk) {
+            case VK_LEFT: a->r.x -= st; break;
+            case VK_RIGHT: a->r.x += st; break;
+            case VK_UP: a->r.y -= st; break;
+            case VK_DOWN: a->r.y += st; break;
+            case VK_DELETE: A.deleteArea(a->id); return true;
+            default: return false;
+        }
+        fitArea(a->r, A.workOf(a->mon));
+        return true;
+    }
+    return false;
+}
+
+// ---- 전체 구성 ----
+void Editor::build() {
+    App& A = *g_app;
+    R c = client();
+    modal = A.dlg.type != Dialog::None;
+    fill(c, T.panel);
+    drops_.clear();
+    topBar({0, 0, c.w, 52});
+    float bh = c.h - 52;
+    windowList({0, 52, 276, bh});
+    areaPanel({c.w - 316, 52, 316, bh});
+    plan({276, 52, c.w - 592, bh});
+    if (!ghost_.empty()) {
+        float w = std::min(260.f, width(ghost_, fBold) + 26);
+        R g{std::min(mouse().x + 12, c.w - w - 4), std::min(mouse().y + 10, c.h - 38), w, 33};
+        fill(g, T.ink, 7), text(ghost_, {g.x + 13, g.y, g.w - 24, g.h}, fBold, T.panel);
+    }
+    if (modal) modal = false, dialog(c);
+    if (!isWin11() && !IsZoomed(h_)) fill({0, 0, c.w, 1}, T.dark ? T.line2 : Color{0x8a9592});
+}
+void Editor::topBar(R r) {
+    App& A = *g_app;
+    line({0, r.b() - .5f}, {r.w, r.b() - .5f}, T.line);
+    logo(16, 15, 22);
+    const wstring& name = A.draft().name;
+    float x = 46, w = std::min(330.f, 7 + 46 + 10 + width(name, {15, 600}) + 10 + 16 + 9);
+    R lb{x, 8, w, 36};
+    if (hot(lb)) fill(lb, T.hover, 7);
+    drawLayout(*this, A.draft(), {x + 7, 11, 46, 30});
+    text(name, {x + 63, 8, w - 98, 36}, {15, 600}, T.ink);
+    glyph("dn", lb.r() - 25, 18, 16, T.ink);
+    hit(L"layouts", lb, [this, lb] {
+        App& A = *g_app;
+        auto v = A.layoutMenu(false);
+        if (!A.book.current()) {
+            MenuItem m;
+            m.text = A.draft().name, m.check = true, m.run = [] {}, m.thumb = [](Surface& u, R r) { drawLayout(u, g_app->draft(), r); };
+            v.push_back(m);
+        }
+        auto named = [](const wchar_t* title, wstring value, std::function<void(const wstring&)> ok) {
+            Dialog d;
+            d.type = Dialog::Name, d.title = title, d.value = value, d.ok = ok;
+            g_app->dlg = d;
+            g_app->editor->focus(L"d:name"), g_app->redraw();
+        };
+        v.push_back(menuLine());
+        v.push_back({L"새로 만들기", "plus", [] { g_app->newLayout(); }});
+        v.push_back({L"이름 바꾸기", "pen", [=] { named(L"레이아웃 이름 바꾸기", g_app->draft().name, [](const wstring& s) { g_app->book.rename(s); if (g_app->book.current()) g_app->persist(); g_app->updateKeys(false); }); }});
+        v.push_back({L"다른 이름으로 저장", "copy", [=] {
+            named(L"다른 이름으로 저장", g_app->draft().name + L" 사본", [](const wstring& s) {
+                App& A = *g_app;
+                Layout keep = A.draft();
+                A.book.saveAs(s, A.engine);
+                if (!A.persist()) { int bad = A.draft().id; A.book.draft = keep; std::erase_if(A.book.presets, [&](auto& p) { return p.id == bad; }); return; }
+                A.loadPreset(A.draft().id), A.say(L"‘" + s + L"’ 레이아웃을 저장했습니다.");
+            });
+        }});
+        MenuItem del{L"삭제", "del", [] {
+            Dialog d;
+            d.type = Dialog::Confirm, d.title = L"‘" + g_app->draft().name + L"’ 레이아웃을 삭제할까요?", d.body = L"삭제한 레이아웃은 되돌릴 수 없습니다. 열려 있는 창은 그대로 있습니다.";
+            d.btns = {{L"취소", Btn::Normal, [] {}}, {L"삭제", Btn::Danger, [] {
+                App& A = *g_app;
+                Book old = A.book;
+                A.book.removeCurrent();
+                if (!A.persist()) { A.book = old; return; }
+                if (A.book.current()) A.loadPreset(A.draft().id);
+                else A.sel = 0, A.view = L"all", A.notes.clear();
+                A.updateKeys(false);
+            }}};
+            g_app->dlg = d, g_app->redraw();
+        }};
+        del.danger = true, del.off = !A.book.current();
+        v.push_back(del);
+        menu(lb, v);
+    });
+    x = lb.r() + 8;
+    if (A.book.dirty()) button(L"save", {x, 10, 54, 32}, L"저장", Btn::Normal, [] { g_app->save(); }, true, nullptr, L"Ctrl+S");
+    else if (A.book.current()) glyph("ck", x, 19, 14, T.ink3), text(L"저장됨", {x + 20, 10, 60, 32}, fSmall, T.ink3);
+    float cx = x + 84;
+
+    float e = r.w;
+    auto cap = [&](const wchar_t* id, const char* g, const wchar_t* tip, Fn f, bool x2 = false) {
+        e -= 46;
+        R b{e, 0, 46, 51};
+        bool h = hot(b);
+        if (h) fill(b, x2 ? Color{0xc42b1c} : T.press);
+        glyph(g, b.x + 15, 18, 16, h && x2 ? T.white : T.ink2);
+        HitOpt o;
+        o.tip = tip, o.focus = false;
+        hit(id, b, f, o);
+    };
+    cap(L"w:x", "x", L"닫기", [] { g_app->closeEditor(); }, true);
+    cap(L"w:max", IsZoomed(h_) ? "rest" : "max", IsZoomed(h_) ? L"이전 크기로" : L"최대화", [this] { ShowWindow(h_, IsZoomed(h_) ? SW_RESTORE : SW_MAXIMIZE); });
+    cap(L"w:min", "min", L"최소화", [this] { ShowWindow(h_, SW_MINIMIZE); });
+    e -= 6 + 62;
+    button(L"apply", {e, 10, 62, 32}, L"적용", Btn::Primary, [] { g_app->applyGui(); }, true, nullptr, keyText(A.set.keys[kApply]));
+    e -= 8 + 76;
+    button(L"restore", {e, 10, 76, 32}, L"복원", Btn::Flat, [] { g_app->restore(true); }, !A.engine.history.empty(), "undo", keyText(A.set.keys[kRestore]));
+    e -= 8 + 76;
+    button(L"settings", {e, 10, 76, 32}, L"설정", Btn::Flat, [] { g_app->openSettings(); }, true, "gear");
+    caption_ = {cx, 0, std::max(0.f, e - cx), 52};
+}
+
+// ---- 열린 창 ----
+void Editor::windowList(R r) {
+    App& A = *g_app;
+    auto all = A.engine.hereWins();
+    wstring q = A.query;
+    while (!q.empty() && std::iswspace(q.back())) q.pop_back();
+    std::vector<const Window*> v;
+    for (auto w : all)
+        if (containsNoCase(w->title + L"\n" + w->program + L"\n" + w->path + L"\n" + w->exe, q) && (!A.freeOnly || !A.engine.linkOf(A.draft(), w->key).first)) v.push_back(w);
+    text(L"열린 창", {16, r.y + 14, 120, 20}, fHead, T.ink);
+    text(to_wstring(v.size()) + L"개", {r.r() - 74, r.y + 14, 60, 20}, fSmall, T.ink3, kRight);
+    Field f;
+    f.hint = L"창 찾기", f.glyph = "search", f.change = [](const wstring& s) { g_app->query = s; };
+    field(L"find", {12, r.y + 42, r.w - 24, 32}, A.query, f);
+    seg(L"free", {12, r.y + 82, r.w - 24, 30}, {L"전체", L"배치 안 한 창"}, A.freeOnly, [](int i) { g_app->freeOnly = i; });
+
+    R box{0, r.y + 122, r.w, r.h - 122};
+    float y0 = box.y - scroll(L"wins", box), y = y0;
+    std::vector<wstring> exes;
+    for (auto w : v)
+        if (std::find(exes.begin(), exes.end(), w->exe) == exes.end()) exes.push_back(w->exe);
+    for (auto& x : exes) {
+        bool head = true;
+        for (auto w : v) {
+            if (w->exe != x) continue;
+            if (head) drawWinIcon(*this, *w, {16, y + 9, 16, 16}), text(w->program, {40, y + 7, r.w - 60, 20}, fSmall, T.ink3), y += 31, head = false;
+            R row{8, y, r.w - 16, 50};
+            y += 50;
+            if (row.y > box.b() || row.b() < box.y) continue;
+            if (hot(row)) fill(row, T.hover, 7);
+            wstring name = A.engine.label(*w), sub = w->path.empty() ? A.engine.where(*w) : w->path;
+            auto [a, s] = A.engine.linkOf(A.draft(), w->key);
+            float right = row.r() - 8, pw = a ? 22.f : 44.f;
+            R put{right - pw, row.y + 12, pw, 26};
+            R lo{right - 44 - 9 - 46, row.y + 11, 46, 28};
+            text(name, {row.x + 8, row.y + 6, lo.x - row.x - 17, 20}, fBold, T.ink);
+            text(sub, {row.x + 8, row.y + 26, lo.x - row.x - 17, 18}, fSmall, T.ink3);
+            drawLocator(*this, *w, lo);
+            wstring id = to_wstring(w->key.hwnd);
+            HitOpt o;
+            o.tip = name + L"\n" + sub, o.focus = false;
+            o.down = [this, k = w->key](Pt p) { dragWindow(k, p); };
+            hit(L"w" + id, row, nullptr, o);
+            Fn choose = [this, k = w->key, put] {
+                App& A = *g_app;
+                if (A.draft().areas.empty()) return A.say(L"먼저 영역을 만드세요.");
+                std::vector<MenuItem> m{menuHead(L"넣을 영역")};
+                auto cur = A.engine.linkOf(A.draft(), k).first;
+                for (auto& a : A.draft().areas) {
+                    MenuItem i;
+                    i.text = A.engine.monInfo(A.draft(), a.mon).name + L", " + size(a.r.w, a.r.h), i.check = cur == &a;
+                    i.thumb = [c = a.letter](Surface& u, R r) { u.tag(c, {r.x + 12, r.y + 4, 22, 22}); };
+                    i.run = [id = a.id, k] { g_app->assign(id, k); };
+                    m.push_back(i);
+                }
+                menu(put, m);
+            };
+            if (a) {
+                R t{put.x, row.y + 14, 22, 22};
+                tag(a->letter, t);
+                hit(L"p" + id, t, choose, {L"다른 영역으로 옮기기"});
+            } else button(L"p" + id, put, L"넣기", Btn::Mini, choose, true, nullptr, L"영역에 넣기");
+        }
+    }
+    if (v.empty()) text(all.empty() ? L"열려 있는 창이 없습니다." : L"조건에 맞는 창이 없습니다.", {16, y + 20, r.w - 32, 40}, fBody, T.ink3, kCenter | kWrap);
+    endScroll(y - y0 + 10);
+}
+void Editor::dragWindow(WinKey k, Pt p0) {
+    startDrag(
+        [this, k, p0](Pt p, bool) {
+            if (ghost_.empty() && std::hypot(p.x - p0.x, p.y - p0.y) < 5) return;
+            if (ghost_.empty()) { auto w = g_app->engine.win(k); ghost_ = w ? g_app->engine.label(*w) : L"창"; }
+            drop_ = 0;
+            for (auto& [id, r] : drops_)
+                if (r.has(p)) drop_ = id;
+        },
+        [this, k](Pt p, bool cancel) {
+            int to = drop_;
+            bool moved = !ghost_.empty();
+            ghost_.clear(), drop_ = 0;
+            if (moved && !cancel && to) dropWindow(k, to, p);
+        });
+}
+void Editor::dropWindow(WinKey k, int id, Pt p) {
+    App& A = *g_app;
+    Area* a = A.area(id);
+    if (!a) return;
+    std::vector<MenuItem> v{{L"영역 " + ch(a->letter) + L"에 추가", nullptr, [id, k] { g_app->assign(id, k); }}, menuLine()};
+    for (auto& s : a->slots)
+        if (auto w = A.engine.linked(s.id); w && w->key != k)
+            v.push_back({L"‘" + A.engine.label(*w) + L"’ 창과 교체", nullptr, [id, k, sid = s.id] { g_app->assign(id, k, sid); }});
+    if (v.size() == 2) return A.assign(id, k);
+    menu({p.x, p.y, 1, 1}, v);
+}
+
+// ---- 배치 계획 ----
+void Editor::plan(R r) {
+    App& A = *g_app;
+    fill(r, T.brand);
+    pushClip(r);
+    bool tiny = r.w < 460;
+    float x = r.x + 16, y = r.y + 10;
+    if (!tiny) text(L"배치 계획", {x, y, 66, 30}, fHead, T.onBrand), x += 74;
+    auto vs = A.viewable();
+    std::vector<wstring> names{L"전체"};
+    int cur = 0;
+    float sw = 4;
+    for (auto& id : vs) {
+        if (A.view == id) cur = (int)names.size();
+        names.push_back(A.engine.monInfo(A.draft(), id).name);
+    }
+    for (auto& n : names) sw = std::max(sw, width(n, {12.5f, 600}) + 20);
+    bool narrow = x + sw * names.size() + 320 > r.r();  // 자리가 부족하면 도구를 그림만 표시
+    float e = r.r() - 14, tools = narrow ? 3 * 32 + 8.f : 92 + 76 + 104 + 16.f, room = e - tools - 12 - x;
+    seg(L"view", {x, y, std::max(60.f, std::min(room, sw * names.size() + 4)), 30}, names, cur, [vs](int i) { g_app->view = i ? vs[i - 1] : L"all"; }, true);
+    auto tool = [&](const wchar_t* id, const char* g, const wchar_t* t, float w, bool on, Fn f) {
+        if (narrow) w = 32;
+        e -= w;
+        button(id, {e, y, w, 30}, narrow ? L"" : t, on ? Btn::OnBrandActive : Btn::OnBrand, f, true, g, narrow ? t : L"");
+        e -= narrow ? 4 : 8;
+    };
+    tool(L"addnum", "num", L"수치로 추가", 104, false, [this] {
+        App& A = *g_app;
+        const Monitor* m = A.engine.mon(A.view);
+        if (!m) m = A.engine.primary();
+        if (!m) return;
+        Dialog d;
+        d.type = Dialog::AddNum, d.title = L"수치로 영역 추가", d.mon = m->id;
+        d.num = {L"0", L"0", to_wstring(std::min(1280, m->work.w)), to_wstring(std::min(720, m->work.h))};
+        A.dlg = d, focus(L"d:n0");
+    });
+    tool(L"draw", "draw", L"그리기", 76, A.draw, [] { g_app->draw = !g_app->draw; });
+    R tb{narrow ? e - 32 : e - 92, y, narrow ? 32.f : 92.f, 30};
+    tool(L"tpls", "tpl", L"기본 배치", 92, false, [this, tb, vs] {
+        App& A = *g_app;
+        std::vector<MenuItem> v;
+        for (auto& id : vs) {
+            auto m = A.engine.mon(id);
+            if (!m || (A.view != L"all" && A.view != id)) continue;
+            v.push_back(menuHead(m->name));
+            auto& ts = templatesFor(*m);
+            for (int i = 0; i < (int)ts.size(); ++i) {
+                MenuItem it;
+                it.text = ts[i].name, it.run = [id, i] { g_app->useTemplate(id, i); };
+                it.thumb = [cells = ts[i].cells, k = (float)m->full.w / m->full.h](Surface& u, R r) {
+                    float h = 26, w = h * k;
+                    if (w > 46) w = 46, h = w / k;
+                    for (auto& c : cells) u.fill({r.x + (46 - w) / 2 + (float)c[0] * w + 1, r.y + (30 - h) / 2 + (float)c[1] * h + 1, (float)c[2] * w - 2, (float)c[3] * h - 2}, T.on, 1.5f);
+                };
+                v.push_back(it);
+            }
+        }
+        menu(tb, v);
+    });
+    y += 40;
+    for (auto& id : A.engine.missing(A.draft())) {
+        R b{r.x + 14, y + 2, r.w - 28, 44};
+        fill(b, T.warn, 7);
+        auto s = A.engine.subs.find(id);
+        auto m = s == A.engine.subs.end() ? nullptr : A.engine.mon(s->second);
+        float cw = std::min(170.f, b.w * .36f), lw = b.w > 520 ? 92.f : 0;
+        text(A.engine.monInfo(A.draft(), id).name + L" 모니터가 연결되어 있지 않습니다.", {b.x + 14, b.y, b.w - cw - lw - 34, b.h}, fBody, T.warnInk);
+        if (lw) text(L"대신 쓸 모니터", {b.r() - cw - lw - 12, b.y, lw, b.h}, fBody, T.warnInk);
+        combo(L"sub" + id, {b.r() - cw - 10, b.y + 8, cw, 28}, m ? m->name : L"지정 안 함", [id] {
+            App& A = *g_app;
+            auto cur = A.engine.subs.contains(id) ? A.engine.subs[id] : L"";
+            std::vector<MenuItem> v{{L"지정 안 함", nullptr, [id] { g_app->engine.setSub(id, L""); g_app->redraw(); }, cur.empty()}};
+            for (auto& m : A.engine.mons) v.push_back({m.name, nullptr, [id, t = m.id] { g_app->engine.setSub(id, t); g_app->redraw(); }, cur == m.id});
+            return v;
+        }, true);
+        y += 50;
+    }
+    // 영역이 없는 모니터에는 기본 배치를 바로 제시
+    struct Bare { const Monitor* m; float w; };
+    std::vector<Bare> bare;
+    float total = 0;
+    if (!A.draw)
+        for (auto& m : A.engine.mons)
+            if ((A.view == L"all" || A.view == m.id) && std::none_of(A.draft().areas.begin(), A.draft().areas.end(), [&](auto& a) { return a.mon == m.id; })) {
+                float h = m.full.w > m.full.h ? 26.f : 36.f, tw = std::round(h * m.full.w / m.full.h) + 12;
+                float w = width(m.name, fSmall) + 10 + templatesFor(m).size() * (tw + 6);
+                bare.push_back({&m, w}), total += w + 26;
+            }
+    float bh = 0;
+    if (!bare.empty()) {
+        bool first = A.draft().areas.empty(), stack = total - 26 > r.w - 32;
+        bh = (first ? 28 : 0) + 24 + (stack ? bare.size() * 52.f : 48.f);
+        R b{r.x, r.b() - bh, r.w, bh};
+        fill(b, T.brand3);
+        float ty = b.y + 10;
+        if (first) text(L"모니터 위에서 드래그해 직접 그리거나, 기본 배치로 시작하세요", {b.x + 10, ty, b.w - 20, 20}, {12.5f, 400}, T.onBrand2, kCenter), ty += 26;
+        float tx = b.x + (b.w - total + 26) / 2;
+        for (auto& k : bare) {
+            if (stack) tx = b.x + std::max(8.f, (b.w - k.w) / 2);
+            float nw = width(k.m->name, fSmall);
+            text(k.m->name, {tx, ty, nw, 48}, fSmall, T.onBrand2);
+            float px = tx + nw + 10, h = k.m->full.w > k.m->full.h ? 26.f : 36.f, w = std::round(h * k.m->full.w / k.m->full.h);
+            auto& ts = templatesFor(*k.m);
+            for (int i = 0; i < (int)ts.size(); ++i, px += w + 18) {
+                R t{px, ty + (48 - h - 12) / 2, w + 12, h + 12};
+                bool on = hot(t);
+                if (on) fill(t, T.brand2, 7);
+                for (auto& c : ts[i].cells) fill({t.x + 6 + (float)c[0] * w + 1, t.y + 6 + (float)c[1] * h + 1, (float)c[2] * w - 2, (float)c[3] * h - 2}, on ? T.white : Color{0x8fc0c4}, 1.5f);
+                hit(L"t" + k.m->id + to_wstring(i), t, [id = k.m->id, i] { g_app->useTemplate(id, i); }, {ts[i].name});
+            }
+            if (stack) ty += 52;
+            else tx += k.w + 26;
+        }
+    }
+    canvas({r.x, y, r.w, r.b() - bh - y});
+    popClip();
+    if (A.snack) snackBar({r.x, r.y, r.w, r.h - bh}, bh > 0);
+}
+void Editor::snackBar(R r, bool) {
+    App& A = *g_app;
+    const Snack s = *A.snack;
+    struct B { const wchar_t* id; const wchar_t* t; Fn f; };
+    std::vector<B> bs;
+    if (s.notes) bs.push_back({L"s:notes", L"자세히 보기", [] { g_app->showNotes(); }});
+    if (s.back) bs.push_back({L"s:back", L"되돌리기", [b = *s.back] { g_app->undoEdit(b); }});
+    if (s.undo) bs.push_back({L"s:undo", L"되돌리기", [] { g_app->restore(true); }});
+    float bw = 0;
+    for (auto& b : bs) bw += width(b.t, fBold) + 26;
+    float tw = std::min(width(s.text, fBody), r.w - bw - 60), w = tw + bw + 34;
+    float th = std::max(20.f, measure(s.text, fBody, tw + 1).height), h = std::max(42.f, th + 22);
+    R b{r.x + (r.w - w) / 2, r.b() - h - 20, w, h};
+    fill({b.x, b.y + 3, b.w, b.h}, T.black.alpha(.25f), 9), fill(b, T.ink, 8);
+    HitOpt block;
+    block.focus = false;
+    hit(L"s:bg", b, nullptr, block);
+    text(s.text, {b.x + 16, b.y, tw + 2, b.h}, fBody, T.panel, kWrap);
+    float x = b.x + 16 + tw + 10;
+    for (auto& k : bs) {
+        float kw = width(k.t, fBold) + 20;
+        R q{x, b.y + (b.h - 30) / 2, kw, 30};
+        if (hot(q)) fill(q, Color{0x808080}.alpha(.28f), 5);
+        text(k.t, q, fBold, T.snackBtn, kCenter);
+        hit(k.id, q, k.f);
+        x += kw + 6;
+    }
+}
+void Editor::canvas(R r) {
+    App& A = *g_app;
+    auto& D = A.draft();
+    canvas_ = r;
+    if (!freeze_) {
+        cv_.ids = A.view == L"all" ? A.viewable() : std::vector<wstring>{A.view};
+        Rect b = cv_.load(D);
+        cv_.s = std::max(.01f, std::min((r.w - 56) / b.w, (r.h - 92) / b.h));
+        cv_.ox = b.x - (r.x + (r.w - b.w * cv_.s) / 2) / cv_.s;
+        cv_.oy = b.y - (r.y + (r.h - 82 - b.h * cv_.s) / 2 + 36) / cv_.s;
+    }
+    pushClip(r);
+    HitOpt o;
+    o.cursor = A.draw ? IDC_CROSS : nullptr, o.down = [this](Pt p) { downOnCanvas(p); }, o.noRing = true;
+    hit(L"canvas", r, nullptr, o);
+    auto shows = [&](const wstring& id) { return std::find(cv_.ids.begin(), cv_.ids.end(), id) != cv_.ids.end(); };
+    for (auto& id : cv_.ids) drawMonitor(*this, cv_, cv_.mons[id], A.engine.on(id), true);
+    auto place = [&](const Area& a) {
+        Rect w = cv_.work(a.mon);
+        return cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h});
+    };
+    for (auto i = D.areas.rbegin(); i != D.areas.rend(); ++i) {
+        auto& a = *i;
+        if (!shows(a.mon)) continue;
+        auto ws = A.engine.winsOf(a);
+        TileOpt t;
+        t.size = true, t.gone = !A.engine.on(a.mon), t.drop = drop_ == a.id, t.empty = L"창을 끌어다 놓으세요";
+        for (auto& s : a.slots)
+            if (!A.engine.linked(s.id)) { t.empty = A.programName(s.exe) + L" 자리"; break; }
+        R q = place(a);
+        t.hover = hot(q) && !A.draw;
+        drawTile(*this, a, ws, q, t);
+        drops_.push_back({a.id, q});
+        if (!A.draw) {
+            HitOpt h;
+            h.cursor = IDC_SIZEALL, h.focus = false, h.down = [this](Pt p) { downOnCanvas(p); };
+            hit(L"ar" + to_wstring(a.id), q, nullptr, h);
+        }
+    }
+    for (auto& a : D.areas) {  // 대체 모니터에 놓일 위치
+        auto s = A.engine.subs.find(a.mon);
+        if (A.engine.on(a.mon) || s == A.engine.subs.end() || !shows(s->second)) continue;
+        if (auto t = A.engine.target(D, a)) { R q = cv_.at(*t); frame(q, T.white, 2, 5, true), text(ch(a.letter), {q.x + 8, q.y + 6, 24, 20}, {14, 700}, T.white); }
+    }
+    Area* s = A.area(A.sel);
+    if (s && shows(s->mon) && !A.draw) {
+        R q = place(*s);
+        frame({q.x - 1, q.y - 1, q.w + 2, q.h + 2}, T.cta, 2.5f, 4);
+        static const struct { int d; float x, y; LPCWSTR c; } hs[] = {{5, 0, 0, IDC_SIZENWSE}, {4, .5f, 0, IDC_SIZENS}, {6, 1, 0, IDC_SIZENESW}, {2, 1, .5f, IDC_SIZEWE}, {10, 1, 1, IDC_SIZENWSE}, {8, .5f, 1, IDC_SIZENS}, {9, 0, 1, IDC_SIZENESW}, {1, 0, .5f, IDC_SIZEWE}};
+        for (auto& k : hs) {
+            Pt c{q.x + q.w * k.x, q.y + q.h * k.y};
+            dot(c, 6, T.cta), dot(c, 3.7f, T.white);
+            HitOpt h;
+            h.cursor = k.c, h.focus = false;
+            h.down = [this, d = k.d, id = s->id](Pt p) {
+                Area* a = g_app->area(id);
+                if (!a) return;
+                freeze_ = true, focus(L"canvas");
+                startDrag([=, this, o = a->r](Pt q, bool free) { sizeArea(id, d, o, p, q, free); },
+                    [this, id, o = a->r](Pt, bool cancel) { freeze_ = false, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o; });
+            };
+            hit(L"h" + to_wstring(k.d), {c.x - 8, c.y - 8, 16, 16}, nullptr, h);
+        }
+    }
+    if (drawing_) {
+        Rect w = cv_.work(drawing_->first);
+        R q = cv_.at({w.x + drawing_->second.x, w.y + drawing_->second.y, drawing_->second.w, drawing_->second.h});
+        fill(q, T.cta.alpha(.18f)), frame(q, T.cta, 2.5f, 3);
+    }
+    for (float v : gx_) { float x = (v - cv_.ox) * cv_.s; fill({x, r.y, 1, r.h}, T.cta); }
+    for (float v : gy_) { float y = (v - cv_.oy) * cv_.s; fill({r.x, y, r.w, 1}, T.cta); }
+    wstring g = drawing_ ? size(drawing_->second.w, drawing_->second.h) : A.snack ? L"" : A.guide();
+    if (!g.empty()) {
+        float w = width(g, fBody) + 28;
+        R p{r.x + (r.w - w) / 2, r.b() - 46, w, 34};
+        fill({p.x - 1, p.y - 1, p.w + 2, p.h + 2}, {0x35717a}, 18), fill(p, T.brand3, 17), text(g, p, fBody, T.white, kCenter);
+    }
+    if (focused() == L"canvas" && GetFocus() == h_ && GetKeyState(VK_TAB) < 0) frame(r.in(3), T.white, 2);
+    popClip();
+}
+void Editor::downOnCanvas(Pt p) {
+    App& A = *g_app;
+    focus(L"canvas");
+    if (!A.draw)
+        for (auto& a : A.draft().areas) {
+            Rect w = cv_.work(a.mon);
+            if (std::find(cv_.ids.begin(), cv_.ids.end(), a.mon) == cv_.ids.end() || !cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h}).has(p)) continue;
+            // 선택한 영역이 겹쳐 가려져 있으면 왼쪽 위 손잡이로 이동
+            int id = a.id;
+            if (Area* s = A.area(A.sel); s && s->id != id && std::find(cv_.ids.begin(), cv_.ids.end(), s->mon) != cv_.ids.end()) {
+                Rect sw = cv_.work(s->mon);
+                R q = cv_.at({sw.x + s->r.x, sw.y + s->r.y, s->r.w, s->r.h});
+                if (R{q.x + 4, q.y + 4, 30, 26}.has(p)) id = s->id;
+            }
+            Area* t = A.area(id);
+            if (A.sel != id) A.sel = id, A.cond = 0, A.fieldMsg.clear();
+            freeze_ = true;
+            startDrag([=, this, o = t->r, m = t->mon](Pt q, bool free) { moveArea(id, o, m, p, q, free); },
+                [this, id, o = t->r, m = t->mon](Pt, bool cancel) { freeze_ = false, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o, a->mon = m; });
+            return;
+        }
+    Pt v = cv_.from(p);
+    for (auto& id : cv_.ids) {
+        auto m = A.engine.mon(id);
+        if (!m || !m->work.has(v.x, v.y)) continue;
+        freeze_ = true;
+        startDrag(
+            [=, this, w = m->work](Pt q, bool free) {
+                Pt a = cv_.from(p), b = cv_.from(q);
+                float th = free ? 0 : 8 / cv_.s;
+                std::vector<int> ex{0, w.w}, ey{0, w.h};
+                for (auto& o : g_app->draft().areas)
+                    if (o.mon == id) ex.insert(ex.end(), {o.r.x, o.r.r()}), ey.insert(ey.end(), {o.r.y, o.r.b()});
+                gx_.clear(), gy_.clear();
+                float x1 = snap(std::clamp<float>(a.x - w.x, 0, (float)w.w), ex, th, true, id), x2 = snap(std::clamp<float>(b.x - w.x, 0, (float)w.w), ex, th, true, id);
+                float y1 = snap(std::clamp<float>(a.y - w.y, 0, (float)w.h), ey, th, false, id), y2 = snap(std::clamp<float>(b.y - w.y, 0, (float)w.h), ey, th, false, id);
+                Rect n{(int)std::lround(std::min(x1, x2)), (int)std::lround(std::min(y1, y2)), (int)std::lround(std::fabs(x2 - x1)), (int)std::lround(std::fabs(y2 - y1))};
+                if (std::hypot(q.x - p.x, q.y - p.y) > 4) drawing_ = {id, n};
+            },
+            [this](Pt, bool cancel) {
+                auto d = drawing_;
+                drawing_.reset(), freeze_ = false, gx_.clear(), gy_.clear();
+                if (!d || cancel) return;
+                App& A = *g_app;
+                if (d->second.w >= kMinW && d->second.h >= kMinH) A.draw = false, A.addArea(d->first, d->second);
+                else A.say(L"영역은 " + size(kMinW, kMinH) + L"보다 크게 그려야 합니다.");
+            });
+        return;
+    }
+}
+float Editor::snap(float v, const std::vector<int>& c, float th, bool x, const wstring& mon) {
+    const int* best = nullptr;
+    for (auto& e : c)
+        if (std::fabs(e - v) <= th && (!best || std::fabs(e - v) < std::fabs(*best - v))) best = &e;
+    if (!best) return v;
+    Rect w = cv_.work(mon);
+    (x ? gx_ : gy_).push_back((float)(*best + (x ? w.x : w.y)));
+    return (float)*best;
+}
+static std::pair<std::vector<int>, std::vector<int>> edges(const wstring& mon, int self) {
+    Rect w = g_app->workOf(mon);
+    std::vector<int> x{0, w.w}, y{0, w.h};
+    for (auto& a : g_app->draft().areas)
+        if (a.mon == mon && a.id != self) x.insert(x.end(), {a.r.x, a.r.r()}), y.insert(y.end(), {a.r.y, a.r.b()});
+    return {x, y};
+}
+void Editor::moveArea(int id, Rect o, wstring mon, Pt from, Pt p, bool free) {
+    App& A = *g_app;
+    Area* a = A.area(id);
+    if (!a) return;
+    gx_.clear(), gy_.clear();
+    if (std::hypot(p.x - from.x, p.y - from.y) < 3) { a->r = o, a->mon = mon; return; }
+    A.fieldMsg.clear();
+    Pt v = cv_.from(p), u = cv_.from(from);
+    Rect ow = cv_.work(mon);
+    wstring to = a->mon;
+    for (auto& i : cv_.ids)
+        if (auto m = A.engine.mon(i); m && m->full.has(v.x, v.y)) to = i;
+    Rect w = cv_.work(to);
+    a->mon = to;
+    a->r = {(int)std::lround(ow.x + o.x + v.x - u.x) - w.x, (int)std::lround(ow.y + o.y + v.y - u.y) - w.y, o.w, o.h};
+    fitArea(a->r, w);
+    float th = free ? 0 : 8 / cv_.s;
+    auto [ex, ey] = edges(to, id);
+    auto fix = [&](int& pos, int len, const std::vector<int>& c, bool x) {
+        float best = th + 1;
+        int d = 0, at = 0;
+        for (int e : c)
+            for (int s : {pos, pos + len})
+                if (std::fabs((float)e - s) <= th && std::fabs((float)e - s) < best) best = std::fabs((float)e - s), d = e - s, at = e;
+        if (best > th) return;
+        pos += d, (x ? gx_ : gy_).push_back((float)(at + (x ? w.x : w.y)));
+    };
+    fix(a->r.x, a->r.w, ex, true), fix(a->r.y, a->r.h, ey, false);
+    fitArea(a->r, w);
+}
+void Editor::sizeArea(int id, int d, Rect o, Pt from, Pt p, bool free) {
+    App& A = *g_app;
+    Area* a = A.area(id);
+    if (!a) return;
+    A.fieldMsg.clear(), gx_.clear(), gy_.clear();
+    Rect w = cv_.work(a->mon);
+    auto [ex, ey] = edges(a->mon, id);
+    float th = free ? 0 : 8 / cv_.s, dx = (p.x - from.x) / cv_.s, dy = (p.y - from.y) / cv_.s;
+    float l = (float)o.x, r = (float)o.r(), t = (float)o.y, b = (float)o.b();
+    auto ed = [&](float v, std::vector<int> c, bool x, float lo, float hi) {
+        std::erase_if(c, [&](int e) { return e < lo || e > hi; });
+        return std::clamp(snap(v, c, th, x, a->mon), lo, std::max(lo, hi));
+    };
+    if (d & 1) l = ed(l + dx, ex, true, 0, r - kMinW);
+    if (d & 2) r = ed(r + dx, ex, true, l + kMinW, (float)w.w);
+    if (d & 4) t = ed(t + dy, ey, false, 0, b - kMinH);
+    if (d & 8) b = ed(b + dy, ey, false, t + kMinH, (float)w.h);
+    a->r.x = std::lround(l), a->r.y = std::lround(t), a->r.w = std::lround(r) - a->r.x, a->r.h = std::lround(b) - a->r.y;
+}
+
+// ---- 영역 목록과 상세 ----
+void Editor::areaPanel(R r) {
+    App& A = *g_app;
+    auto& as = A.draft().areas;
+    float y0 = r.y - scroll(L"right", r), y = y0;
+    text(L"영역", {r.x + 16, y + 14, 80, 20}, fHead, T.ink);
+    if (as.size() > 1) text(L"위쪽이 앞에 보임", {r.r() - 134, y + 14, 120, 20}, fSmall, T.ink3, kRight);
+    y += 42;
+    if (as.empty()) text(L"창을 놓을 자리를 만들면\n여기에서 크기와 순서를 조절할 수 있습니다.", {r.x + 18, y + 24, r.w - 36, 44}, fBody, T.ink3, kCenter | kWrap), y += 90;
+    for (int i = 0; i < (int)as.size(); ++i) {
+        auto& a = as[i];
+        R row{r.x + 8, y, r.w - 16, 36};
+        y += 37;
+        bool on = a.id == A.sel, h = hot(row);
+        if (drop_ == a.id) fill(row, T.press, 7);
+        else if (on) fill(row, T.panel2, 7), frame(row, T.line, 1, 7);
+        else if (h) fill(row, T.hover, 7);
+        drops_.push_back({a.id, row});
+        tag(a.letter, {row.x + 8, row.y + 7, 22, 22});
+        float e = row.r() - 8;
+        hit(L"sel" + to_wstring(a.id), row, [id = a.id] {
+            App& A = *g_app;
+            A.sel = id, A.cond = 0, A.fieldMsg.clear();
+            if (auto a = A.area(id); a && A.view != L"all" && A.view != a->mon) A.view = a->mon;
+        });
+        if (as.size() > 1 && (h || on)) {
+            auto mv = [id = a.id](int d) {
+                auto& v = g_app->draft().areas;
+                for (int k = 0; k < (int)v.size(); ++k)
+                    if (v[k].id == id && k + d >= 0 && k + d < (int)v.size()) { std::swap(v[k], v[k + d]); return; }
+            };
+            iconBtn(L"dn" + to_wstring(a.id), {e - 22, row.y + 5, 22, 26}, "dn", L"뒤로 보내기", [mv] { mv(1); }, i + 1 < (int)as.size());
+            iconBtn(L"up" + to_wstring(a.id), {e - 44, row.y + 5, 22, 26}, "up", L"앞으로 가져오기", [mv] { mv(-1); }, i > 0);
+            e -= 50;
+        }
+        auto ws = A.engine.winsOf(a);
+        if (ws.empty()) text(L"비어 있음", {e - 56, row.y, 56, row.h}, fSmall, T.ink3, kRight), e -= 62;
+        else for (int k = (int)std::min<size_t>(4, ws.size()) - 1; k >= 0; --k) e -= 19, drawWinIcon(*this, *ws[k], {e + 3, row.y + 10, 16, 16});
+        text(A.engine.monInfo(A.draft(), a.mon).name, {row.x + 40, row.y, e - row.x - 46, row.h}, fBody, T.ink);
+    }
+    if (Area* a = A.area(A.sel)) detail(r, y, *a);
+    endScroll(y - y0);
+}
+void Editor::detail(R r, float& y, Area& a) {
+    App& A = *g_app;
+    const int id = a.id;
+    float x = r.x + 16, w = r.w - 32;
+    y += 8;
+    line({r.x, y}, {r.r(), y}, T.line);
+    tag(a.letter, {x, y + 14, 26, 26}, 14);
+    text(L"영역 " + ch(a.letter), {x + 34, y + 14, 150, 26}, fHead, T.ink);
+    R more{r.r() - 42, y + 13, 28, 28};
+    iconBtn(L"amore", more, "dots", L"더 보기", [this, id, more] {
+        Area* a = g_app->area(id);
+        if (!a) return;
+        MenuItem c{L"영역 비우기", "clear", [id] {
+            App& A = *g_app;
+            if (Area* a = A.area(id)) A.engine.clearArea(*a), A.say(L"영역 " + ch(a->letter) + objParticle(a->letter) + L" 비웠습니다. 창은 그대로 있습니다."), A.redraw();
+        }};
+        c.off = g_app->engine.winsOf(*a).empty();
+        MenuItem d{L"영역 삭제", "del", [id] { g_app->deleteArea(id); }};
+        d.danger = true;
+        menu(more, {c, d});
+    });
+    y += 50;
+    const Monitor mi = A.engine.monInfo(A.draft(), a.mon);
+    combo(L"amon", {x, y, w, 32}, mi.name + (A.engine.on(a.mon) ? L"" : L" (연결 안 됨)"), [id] {
+        App& A = *g_app;
+        std::vector<MenuItem> v;
+        Area* a = A.area(id);
+        for (auto& m : A.viewable()) {
+            if (!a || (!A.engine.on(m) && m != a->mon)) continue;
+            v.push_back({A.engine.monInfo(A.draft(), m).name, nullptr, [id, m] {
+                App& A = *g_app;
+                if (Area* a = A.area(id)) { a->mon = m, fitArea(a->r, A.workOf(m)); if (A.view != L"all") A.view = m; A.redraw(); }
+            }, m == a->mon});
+        }
+        return v;
+    });
+    y += 40;
+    static const wchar_t* names[] = {L"왼쪽", L"위", L"너비", L"높이"};
+    int vals[] = {a.r.x, a.r.y, a.r.w, a.r.h};
+    for (int k = 0; k < 4; ++k) {
+        Field f;
+        f.label = names[k], f.suffix = L"px", f.number = true, f.max = 8;
+        f.commit = [id, k](const wstring& s) {
+            App& A = *g_app;
+            Area* a = A.area(id);
+            auto v = number(s);
+            if (!a) return;
+            if (!v) { A.fieldMsg = L"숫자로 입력하세요."; return; }
+            Rect m = A.workOf(a->mon);
+            int lo[] = {0, 0, std::min(kMinW, m.w), std::min(kMinH, m.h)}, hi[] = {m.w - a->r.w, m.h - a->r.h, m.w - a->r.x, m.h - a->r.y};
+            int n = (int)std::lround(*v), c = std::clamp(n, lo[k], std::max(lo[k], hi[k]));
+            *(k == 0 ? &a->r.x : k == 1 ? &a->r.y : k == 2 ? &a->r.w : &a->r.h) = c;
+            A.fieldMsg = c == n ? L"" : L"화면 안에 들어가도록 " + to_wstring(c) + L" 픽셀로 맞췄습니다. 입력 범위는 " + to_wstring(lo[k]) + L"~" + to_wstring(hi[k]) + L"입니다.";
+        };
+        field(L"f" + to_wstring(k), {x + (k % 2) * (w / 2 + 4), y + (k / 2) * 40, w / 2 - 4, 32}, to_wstring(vals[k]), f);
+    }
+    y += 80;
+    if (!A.fieldMsg.empty()) {
+        float h = measure(A.fieldMsg, fSmall, w - 20).height;
+        fill({x, y, w, h + 14}, T.warn, 6), text(A.fieldMsg, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
+        y += h + 22;
+    }
+    text(L"화면 비율로 맞추기", {x, y, w, 18}, fSmallB, T.ink3);
+    y += 26;
+    for (int k = 0; k < 2; ++k) {
+        bool wide = k == 0;
+        int full = wide ? mi.work.w : mi.work.h, cur = wide ? a.r.w : a.r.h, sel = -1;
+        double pct = std::round((double)cur / full * 1000) / 10;
+        wchar_t b[24];
+        swprintf_s(b, L"%g", pct);
+        Field f;
+        f.label = wide ? L"너비" : L"높이", f.suffix = L"%", f.number = true, f.max = 6;
+        f.commit = [id, wide](const wstring& s) {
+            App& A = *g_app;
+            auto v = number(s);
+            Area* a = A.area(id);
+            if (!a) return;
+            if (!v || *v <= 0 || *v > 100) { A.fieldMsg = L"비율은 100 이하의 숫자로 입력하세요."; return; }
+            Rect m = A.workOf(a->mon);
+            int px = (int)std::lround((wide ? m.w : m.h) * *v / 100);
+            A.setRatioOf(id, wide, *v / 100);
+            int got = wide ? a->r.w : a->r.h;
+            if (px < got) A.fieldMsg = L"영역의 최소 크기인 " + to_wstring(got) + L" 픽셀로 맞췄습니다.";
+        };
+        field(wide ? L"pw" : L"ph", {x, y, 94, 32}, b, f);
+        std::vector<wstring> ls;
+        for (int i = 0; i < (int)kRatios.size(); ++i) {
+            ls.push_back(kRatios[i].label);
+            if (cur == ratioPx(mi.work, wide, kRatios[i].f)) sel = i;
+        }
+        seg(wide ? L"rw" : L"rh", {x + 100, y + 1, w - 100, 30}, ls, sel, [id, wide](int i) { g_app->setRatioOf(id, wide, kRatios[i].f); }, false, {12, 400});
+        y += 38;
+    }
+    y += 10;
+    text(L"이 영역의 창", {x, y, w, 18}, fSmallB, T.ink3);
+    y += 26;
+    for (auto& s : a.slots) {
+        const Window* v = A.engine.linked(s.id);
+        bool cond = A.cond == s.id;
+        float h = 54 + (cond ? 104.f : 0);
+        R c{x, y, w, h};
+        y += h + 8;
+        frame(c, v ? T.line : T.line2, 1, 8, !v);
+        const Window* ic = v ? v : A.sample(s.exe);
+        if (ic) drawWinIcon(*this, *ic, {c.x + 10, c.y + 16, 22, 22});
+        else glyph("app", c.x + 10, c.y + 16, 22, T.ink3);
+        wstring name = v ? A.engine.label(*v) : A.programName(s.exe) + L" 자리";
+        wstring sub = v ? A.engine.where(*v) : s.autoLink ? (s.kw.empty() ? L"맞는 창 자동 연결" : L"제목에 ‘" + s.kw + L"’ 있는 창 자동 연결") : isUnknown(s.exe) ? L"적용할 때 직접 선택" : L"비어 있음";
+        float e = c.r() - 6 - 28;
+        R mb{e, c.y + 13, 28, 28};
+        iconBtn(L"sm" + to_wstring(s.id), mb, "dots", L"더 보기", [this, id, sid = s.id, mb] { slotMenu(id, sid, mb); });
+        auto choose = [this, id](int sid, bool rep) {
+            Dialog d;
+            Area* a = g_app->area(id);
+            if (!a) return;
+            auto cur = sid ? g_app->engine.linked(sid) : nullptr;
+            d.type = Dialog::Pick, d.area = id, d.slot = sid, d.replace = rep && cur;
+            d.title = d.replace ? L"‘" + g_app->engine.label(*cur) + L"’ 창 교체" : L"영역 " + ch(a->letter) + L"에 넣을 창";
+            g_app->dlg = d, g_app->redraw();
+        };
+        if (!v) e -= 68, button(L"sp" + to_wstring(s.id), {e, c.y + 14, 64, 26}, L"창 선택", Btn::Mini, [choose, sid = s.id] { choose(sid, false); });
+        text(name, {c.x + 42, c.y + 8, e - c.x - 46, 20}, fBold, T.ink);
+        text(sub, {c.x + 42, c.y + 28, e - c.x - 46, 18}, fSmall, T.ink3);
+        if (cond) {
+            line({c.x + 10, c.y + 54}, {c.r() - 10, c.y + 54}, T.line);
+            text(L"맞는 창을 찾아 자동 연결", {c.x + 10, c.y + 60, w - 60, 28}, fBody, T.ink);
+            auto edit = [id, sid = s.id](auto f) { if (Area* a = g_app->area(id)) for (auto& x : a->slots) if (x.id == sid) f(x); };
+            toggle(L"sa" + to_wstring(s.id), {c.r() - 46, c.y + 64, 34, 20}, s.autoLink, [edit](bool on) { edit([on](Slot& x) { x.autoLink = on; }); });
+            text(L"제목에 들어 있는 단어 (선택)", {c.x + 10, c.y + 92, w - 20, 18}, fSmall, T.ink2);
+            Field f;
+            f.hint = L"예: 보고서", f.off = !s.autoLink;
+            f.commit = [edit](const wstring& t0) {
+                wstring t = t0;
+                while (!t.empty() && std::iswspace(t.back())) t.pop_back();
+                while (!t.empty() && std::iswspace(t.front())) t.erase(0, 1);
+                edit([&](Slot& x) { x.kw = t; });
+            };
+            field(L"sk" + to_wstring(s.id), {c.x + 10, c.y + 114, w - 20, 32}, s.kw, f);
+        }
+    }
+    button(L"addwin", {x, y, w, 32}, L"창 추가", Btn::Dash, [id] {
+        Area* a = g_app->area(id);
+        if (!a) return;
+        Dialog d;
+        d.type = Dialog::Pick, d.area = id, d.title = L"영역 " + ch(a->letter) + L"에 넣을 창";
+        g_app->dlg = d;
+    }, true, "plus");
+    y += 48;
+    text(L"쓰고 있는 창을 바로 넣는 단축키", {x, y, w, 18}, fSmallB, T.ink3);
+    y += 26;
+    y += keyBox(L"a:" + to_wstring(id), a.hotkey, {x, y, w, 32}) + 18;
+}
+void Editor::slotMenu(int area, int slot, R at) {
+    App& A = *g_app;
+    Area* a = A.area(area);
+    if (!a) return;
+    int i = 0, n = (int)a->slots.size();
+    while (i < n && a->slots[i].id != slot) ++i;
+    if (i == n) return;
+    const Window* w = A.engine.linked(slot);
+    std::vector<MenuItem> v;
+    if (w) {
+        wstring name = A.engine.label(*w);
+        v.push_back({L"다른 창으로 교체", "swap", [=] {
+            Dialog d;
+            d.type = Dialog::Pick, d.area = area, d.slot = slot, d.replace = true, d.title = L"‘" + name + L"’ 창 교체";
+            g_app->dlg = d, g_app->redraw();
+        }});
+        v.push_back({L"연결 해제", "off", [=] { g_app->engine.unlink(area, slot), g_app->say(L"‘" + name + L"’ 창의 연결을 해제했습니다."), g_app->redraw(); }});
+    }
+    if (!isUnknown(a->slots[i].exe)) v.push_back({L"자동 연결 설정", "link", [=] { g_app->cond = g_app->cond == slot ? 0 : slot; g_app->redraw(); }, A.cond == slot});
+    auto move = [=](int d) {
+        if (Area* a = g_app->area(area))
+            for (int k = 0; k < (int)a->slots.size(); ++k)
+                if (a->slots[k].id == slot && k + d >= 0 && k + d < (int)a->slots.size()) { std::swap(a->slots[k], a->slots[k + d]); break; }
+        g_app->redraw();
+    };
+    if (n > 1) {
+        v.push_back(menuLine());
+        MenuItem u{L"앞으로 가져오기", "up", [=] { move(-1); }}, d{L"뒤로 보내기", "dn", [=] { move(1); }};
+        u.off = i == 0, d.off = i == n - 1;
+        v.push_back(u), v.push_back(d);
+    }
+    if (!w) {
+        if (!v.empty()) v.push_back(menuLine());
+        MenuItem d{L"자리 삭제", "del", [=] { if (Area* a = g_app->area(area)) std::erase_if(a->slots, [=](auto& s) { return s.id == slot; }); g_app->redraw(); }};
+        d.danger = true;
+        v.push_back(d);
+    }
+    menu(at, v);
+}
+
+// ---- 단축키 입력 칸 ----
+float Editor::keyBox(const wstring& id, Hotkey k, R r) {
+    App& A = *g_app;
+    bool cap = A.capId == id, bad = A.keyFailed(id) && k;
+    R b{r.x, r.y, r.w - 30, r.h};
+    fill(b, cap ? T.brand : T.panel2, 6);
+    if (!cap) frame(b, bad ? T.danger : hot(b) ? T.ink3 : T.line2, 1, 6);
+    if (cap) text(L"새 단축키를 누르세요", b, {12.5f, 400}, T.white, kCenter);
+    else if (k) drawKeys(*this, k, b);
+    else text(L"지정 안 함", b, fBody, T.ink3, kCenter);
+    hit(L"k" + id, b, [id] { g_app->startCapture(id); }, {L"눌러서 변경"});
+    iconBtn(L"kx" + id, {r.r() - 28, r.y + 2, 28, 28}, "x", L"단축키 지우기", [id] { g_app->stopCapture(), g_app->setKey(id, {}), g_app->updateKeys(false); }, (bool)k);
+    wstring msg = cap ? (A.capErr.empty() ? keyHint() : A.capErr) : bad ? L"다른 프로그램이 쓰고 있는 단축키입니다. 다른 키를 지정하세요." : L"";
+    if (msg.empty()) return r.h;
+    float full = r.w, h = measure(msg, fSmall, full).height;
+    text(msg, {r.x, r.y + r.h + 6, full, h + 2}, fSmall, cap && A.capErr.empty() ? T.ink3 : T.danger, kWrap | kTop);
+    return r.h + 8 + h;
+}
+float Editor::keyRow(const KeyDef& k, float x, float y, float w) {
+    float bw = 236;
+    text(k.label, {x, y + 9, w - bw - 12, 32}, fBody, T.ink);
+    float h = keyBox(k.id, k.key, {x + w - bw, y + 9, bw, 32}) + 18;
+    line({x, y + h}, {x + w, y + h}, T.line);
+    return h + 1;
+}
+
+// ---- 대화 상자 ----
+float Editor::pickRow(const wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t letter) {
+    App& A = *g_app;
+    if (on) fill(r, T.panel2, 7);
+    else if (!off && hot(r)) fill(r, T.hover, 7);
+    radio({r.x + 10, r.y, 16, r.h}, on);
+    drawWinIcon(*this, w, {r.x + 37, r.y + (r.h - 20) / 2, 20, 20});
+    float e = r.r() - 10;
+    if (letter) e -= 22, tag(letter, {e, r.y + (r.h - 22) / 2, 22, 22}), e -= 10;
+    e -= 46;
+    drawLocator(*this, w, {e, r.y + (r.h - 28) / 2, 46, 28});
+    text(A.engine.label(w), {r.x + 68, r.y + 6, e - r.x - 78, 20}, fBold, off ? T.ink3 : T.ink);
+    text(w.path.empty() ? A.engine.where(w) : w.path, {r.x + 68, r.y + 26, e - r.x - 78, 18}, fSmall, T.ink3);
+    if (off) fill(r, T.panel.alpha(.5f));
+    else hit(id, r, pick, {});
+    return r.h + 1;
+}
+void Editor::dialog(R all) {
+    App& A = *g_app;
+    Dialog& d = A.dlg;
+    fill(all, Color{0x061416}.alpha(.55f));
+    HitOpt block;
+    block.focus = false;
+    hit(L"d:dim", all, nullptr, block);
+    bool set = d.type == Dialog::Settings;
+    float w = std::min(set ? 720.f : 500.f, all.w - 32), in = w - 44, maxBody = all.h - 32 - 60 - 62;
+    // 내용 높이는 종류별로 계산
+    float bh = 0, bodyText = d.body.empty() ? 0 : measure(d.body, fBody, in).height + 14;
+    auto here = A.engine.hereWins();
+    wstring intro;
+    switch (d.type) {
+        case Dialog::Settings: bh = std::min(470.f - 122, maxBody); break;
+        case Dialog::Confirm: bh = bodyText + 4; break;
+        case Dialog::Name: bh = 40.f + (d.err.empty() ? 0 : 24); break;
+        case Dialog::AddNum: bh = 154.f + (d.err.empty() ? 0 : 44); break;
+        case Dialog::Pick:
+            if (d.replace) intro = L"기존 창은 연결만 해제되고 지금 위치에 그대로 있습니다.";
+            bh = (intro.empty() ? 0 : 34) + (here.empty() ? 80 : here.size() * 51.f) + 8;
+            break;
+        case Dialog::Match:
+            intro = L"자동으로 정할 수 없는 자리가 있습니다. 위치를 보고 원하는 창을 고르세요.";
+            bh = 34;
+            for (auto& i : d.match.vague) bh += 42 + (i.cand.size() + 1) * 51.f - 10 + 24;
+            break;
+        case Dialog::Notes:
+            intro = A.notesMsg;
+            bh = 34;
+            for (auto& n : A.notes) bh += std::max(24.f, measure(n.text, fBody, in - n.areas.size() * 33).height) + 23;
+            break;
+        default: break;
+    }
+    bh = std::min(bh, maxBody);
+    float h = 60 + bh + 62;
+    R b{(all.w - w) / 2, std::max(8.f, (all.h - h) / 2), w, h};
+    fill({b.x, b.y + 4, b.w, b.h}, T.black.alpha(.28f), 11), fill(b, T.panel, 10);
+    if (T.dark) frame(b, T.line2, 1, 10);
+    hit(L"d:bg", b, nullptr, block);
+    float x = b.x + 22, y = b.y + 54;
+    text(d.title, {x, b.y + 18, in, 28}, fTitle, T.ink);
+    auto err = [&](float ey) { if (!d.err.empty()) text(d.err, {x, ey, in, 40}, fSmall, T.danger, kWrap | kTop); };
+    auto close = [] { g_app->dlg = {}; };
+    struct F { const wchar_t* t; Btn k; Fn f; bool on; };
+    std::vector<F> ft;
+    if (set) return settings(b);
+    if (d.type == Dialog::Confirm) {
+        text(d.body, {x, y, in, bodyText}, fBody, T.ink2, kWrap | kTop);
+        for (auto& k : d.btns) ft.push_back({k.text.c_str(), k.kind, [f = k.run] { g_app->dlg = {}; f(); }, true});
+    } else if (d.type == Dialog::Name) {
+        Fn ok = [] {
+            App& A = *g_app;
+            wstring v = A.dlg.value;
+            while (!v.empty() && std::iswspace(v.back())) v.pop_back();
+            while (!v.empty() && std::iswspace(v.front())) v.erase(0, 1);
+            if (v.empty()) { A.dlg.err = L"이름을 입력하세요."; return; }
+            auto f = A.dlg.ok;
+            A.dlg = {}, f(v), A.redraw();
+        };
+        Field f;
+        f.max = 40, f.change = [](const wstring& s) { g_app->dlg.value = s; }, f.enter = ok;
+        field(L"d:name", {x, y, in, 32}, d.value, f);
+        err(y + 38);
+        ft = {{L"취소", Btn::Normal, close, true}, {L"확인", Btn::Primary, ok, true}};
+    } else if (d.type == Dialog::AddNum) {
+        const Monitor* m = A.engine.mon(d.mon);
+        if (!m) m = A.engine.primary();
+        if (!m) { A.dlg = {}; return; }
+        text(m->name + L"에서 쓸 수 있는 범위는 " + size(m->work.w, m->work.h) + L"입니다.", {x, y, in, 20}, fBody, T.ink2);
+        combo(L"d:mon", {x, y + 34, in, 32}, m->name, [] {
+            std::vector<MenuItem> v;
+            for (auto& m : g_app->engine.mons) v.push_back({m.name, nullptr, [id = m.id] { g_app->dlg.mon = id, g_app->dlg.err.clear(), g_app->redraw(); }, m.id == g_app->dlg.mon});
+            return v;
+        });
+        Fn ok = [id = m->id] {
+            App& A = *g_app;
+            auto m = A.engine.mon(id);
+            int v[4];
+            bool good = m != nullptr;
+            for (int i = 0; i < 4 && good; ++i) { auto n = number(A.dlg.num[i]); good = n.has_value(); if (n) v[i] = std::lround(*n); }
+            if (!m) return;
+            if (!good || v[0] < 0 || v[1] < 0 || v[2] < kMinW || v[3] < kMinH || v[0] + v[2] > m->work.w || v[1] + v[3] > m->work.h) {
+                A.dlg.err = m->name + L"에서 쓸 수 있는 범위는 " + size(m->work.w, m->work.h) + L"이고, 영역은 " + size(kMinW, kMinH) + L" 이상이어야 합니다.";
+                return;
+            }
+            A.dlg = {}, A.addArea(id, {v[0], v[1], v[2], v[3]}), A.redraw();
+        };
+        static const wchar_t* names[] = {L"왼쪽", L"위", L"너비", L"높이"};
+        for (int i = 0; i < 4; ++i) {
+            Field f;
+            f.label = names[i], f.suffix = L"px", f.number = true, f.max = 8, f.change = [i](const wstring& s) { g_app->dlg.num[i] = s, g_app->dlg.err.clear(); }, f.enter = ok;
+            field(L"d:n" + to_wstring(i), {x + (i % 2) * (in / 2 + 4), y + 74 + (i / 2) * 40, in / 2 - 4, 32}, d.num[i], f);
+        }
+        err(y + 156);
+        ft = {{L"취소", Btn::Normal, close, true}, {L"추가", Btn::Primary, ok, true}};
+    } else {
+        R box{b.x + 12, y, b.w - 24, bh};
+        float y0 = y - scroll(L"d", box), yy = y0;
+        if (!intro.empty()) text(intro, {x, yy, in, 20}, fBody, T.ink2), yy += 34;
+        if (d.type == Dialog::Pick) {
+            for (auto w1 : here) {
+                auto a = A.engine.linkOf(A.draft(), w1->key).first;
+                yy += pickRow(L"d:p" + to_wstring(w1->key.hwnd), *w1, {x, yy, in, 50}, d.win == w1->key, a && a->id == d.area, [k = w1->key] { g_app->dlg.win = k; }, a ? a->letter : 0);
+            }
+            if (here.empty()) text(L"열려 있는 창이 없습니다.", {x, yy, in, 60}, fBody, T.ink3, kCenter), yy += 80;
+            ft = {{L"취소", Btn::Normal, close, true}, {d.replace ? L"교체" : L"넣기", Btn::Primary, [] { Dialog d = g_app->dlg; g_app->dlg = {}; g_app->assign(d.area, d.win, d.slot); }, (bool)d.win}};
+        } else if (d.type == Dialog::Match) {
+            for (auto& i : d.match.vague) {
+                const Area* a = A.area(i.area);
+                if (!a) continue;
+                wstring exe;
+                int nth = 0, same = 0;
+                for (auto& s : a->slots) if (s.id == i.slot) exe = s.exe;
+                for (auto& o : d.match.vague) if (o.area == i.area) { ++same; if (&o == &i) nth = same; }
+                float ch0 = 42 + i.cand.size() * 51.f + 41 + 7;
+                frame({x, yy, in, ch0}, T.line, 1, 9);
+                tag(a->letter, {x + 14, yy + 11, 22, 22});
+                text(A.programName(exe) + (same > 1 ? L", " + to_wstring(nth) + L"번째 자리" : L""), {x + 46, yy + 11, in - 60, 22}, fBold, T.ink);
+                float ry = yy + 42;
+                auto cur = d.pick.contains(i.slot) ? d.pick[i.slot] : WinKey{};
+                for (auto k : i.cand) {
+                    auto v = A.engine.win(k);
+                    if (!v) continue;
+                    bool used = std::any_of(d.pick.begin(), d.pick.end(), [&](auto& p) { return p.second == k && p.first != i.slot; });
+                    ry += pickRow(L"d:m" + to_wstring(i.slot) + L":" + to_wstring(k.hwnd), *v, {x + 6, ry, in - 12, 50}, cur == k, used, [s = i.slot, k] { g_app->dlg.pick[s] = k; }, 0);
+                }
+                R e{x + 6, ry, in - 12, 40};
+                if (!cur) fill(e, T.panel2, 7);
+                else if (hot(e)) fill(e, T.hover, 7);
+                radio({e.x + 10, e.y, 16, e.h}, !cur), text(L"비워 두기", {e.x + 37, e.y, 200, e.h}, fBody, T.ink);
+                hit(L"d:e" + to_wstring(i.slot), e, [s = i.slot] { g_app->dlg.pick.erase(s); });
+                yy += ch0 + 12;
+            }
+            ft = {{L"취소", Btn::Normal, close, true}, {L"선택한 창으로 적용", Btn::Primary, [] {
+                App& A = *g_app;
+                Dialog d = A.dlg;
+                A.dlg = {};
+                std::vector<MatchItem> left;
+                for (auto& i : d.match.vague) {
+                    auto p = d.pick.find(i.slot);
+                    if (p != d.pick.end() && A.engine.win(p->second)) A.engine.link(i.area, i.slot, p->second);
+                    else left.push_back(i);
+                }
+                A.finishApply(A.draft(), d.match.sure, left, true);
+            }, true}};
+        } else if (d.type == Dialog::Notes) {
+            for (auto& n : A.notes) {
+                line({x, yy}, {x + in, yy}, T.line);
+                float tx = x;
+                for (wchar_t c : n.areas) tag(c, {tx, yy + 11, 22, 22}), tx += 33;
+                float th = std::max(24.f, measure(n.text, fBody, x + in - tx).height);
+                text(n.text, {tx, yy + 11, x + in - tx, th}, fBody, T.ink, kWrap | (th > 24 ? kTop : 0));
+                yy += th + 23;
+            }
+            ft = {{L"확인", Btn::Primary, close, true}};
+        }
+        endScroll(yy - y0);
+    }
+    float fx = b.r() - 22;
+    for (auto i = ft.rbegin(); i != ft.rend(); ++i) {
+        float bw = width(i->t, fBold) + 36;
+        fx -= bw;
+        button(L"d:b" + to_wstring(i - ft.rbegin()), {fx, b.b() - 48, bw, 32}, i->t, i->k, i->f, i->on);
+        fx -= 8;
+    }
+}
+void Editor::settings(R b) {
+    App& A = *g_app;
+    Dialog& d = A.dlg;
+    static const struct { const char* g; const wchar_t* t; } tabs[] = {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}};
+    float top = b.y + 54, bot = b.b() - 62;
+    for (int i = 0; i < 3; ++i) {
+        R t{b.x + 10, top + 6 + i * 36, 152, 34};
+        if (d.tab == i) fill(t, T.panel2, 6);
+        else if (hot(t)) fill(t, T.hover, 6);
+        glyph(tabs[i].g, t.x + 12, t.y + 9, 16, T.ink);
+        text(tabs[i].t, {t.x + 37, t.y, t.w - 40, t.h}, {13, d.tab == i ? 600 : 400}, T.ink);
+        hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i; });
+    }
+    line({b.x + 172, top}, {b.x + 172, bot}, T.line);
+    R box{b.x + 173, top, b.w - 175, bot - top};
+    float x = b.x + 194, w = b.w - 216, y0 = top - scroll(L"set" + to_wstring(d.tab), box), y = y0;
+    if (d.tab < 2) {
+        bool any = false;
+        for (auto& k : A.keys())
+            if (k.id[0] == (d.tab ? L'p' : L'c')) y += keyRow(k, x, y, w), any = true;
+        if (!d.tab) button(L"d:kreset", {x, y + 12, 168, 26}, L"기본 단축키로 되돌리기", Btn::Mini, [] { App& A = *g_app; A.stopCapture(), A.set.keys = Settings::defaults(), A.persist(), A.updateKeys(true); }), y += 50;
+        else if (!any) text(L"레이아웃을 저장하면 바로 적용하는 단축키를 지정할 수 있습니다.", {x, y + 24, w, 44}, fBody, T.ink3, kCenter | kWrap), y += 80;
+    } else {
+        text(L"닫기 버튼을 누르면", {x, y, w - 210, 50}, fBody, T.ink);
+        combo(L"d:close", {x + w - 200, y + 9, 200, 32}, A.set.closeExits ? L"duruduru 종료" : L"숨기고 계속 실행", [] {
+            auto f = [](bool v) { return [v] { g_app->set.closeExits = v, g_app->persist(), g_app->redraw(); }; };
+            return std::vector<MenuItem>{{L"숨기고 계속 실행", nullptr, f(false), !g_app->set.closeExits}, {L"duruduru 종료", nullptr, f(true), g_app->set.closeExits}};
+        });
+        line({x, y + 50}, {x + w, y + 50}, T.line), y += 51;
+        text(L"되돌릴 수 있는 횟수", {x, y + 6, w - 110, 20}, fBody, T.ink), text(L"1회부터 50회까지", {x, y + 26, w - 110, 18}, fSmall, T.ink3);
+        Field f;
+        f.suffix = L"회", f.number = true, f.max = 3;
+        f.commit = [](const wstring& s) {
+            App& A = *g_app;
+            if (auto v = number(s)) A.set.hist = std::clamp((int)std::lround(*v), 1, 50), A.engine.histMax = A.set.hist, A.engine.trimHistory(), A.persist();
+        };
+        field(L"d:hist", {x + w - 92, y + 9, 92, 32}, to_wstring(A.set.hist), f);
+        line({x, y + 50}, {x + w, y + 50}, T.line), y += 51;
+        text(L"Windows를 시작할 때 자동 실행", {x, y + 6, w - 60, 20}, fBody, T.ink), text(L"창을 자동으로 옮기지는 않습니다", {x, y + 26, w - 60, 18}, fSmall, T.ink3);
+        toggle(L"d:boot", {x + w - 34, y + 15, 34, 20}, A.autoStart(), [](bool on) { g_app->setAutoStart(on); });
+        y += 51;
+    }
+    endScroll(y - y0);
+    button(L"d:done", {b.r() - 22 - 62, b.b() - 48, 62, 32}, L"완료", Btn::Primary, [] { g_app->stopCapture(), g_app->dlg = {}; });
+}
+
+}  // namespace dd
