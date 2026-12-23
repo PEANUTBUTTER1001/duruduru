@@ -14,7 +14,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(h, m, w, l);
 }
-static int child() {
+static int child(int seconds) {
     WNDCLASSW c{};
     c.lpfnWndProc = proc, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"dd-test", c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&c);
@@ -27,7 +27,7 @@ static int child() {
         SetWindowLongPtrW(h, GWLP_USERDATA, i++ == 2);
         ShowWindow(h, SW_SHOWNOACTIVATE), UpdateWindow(h);
     }
-    SetTimer(nullptr, 0, 40000, [](HWND, UINT, UINT_PTR, DWORD) { PostQuitMessage(0); });
+    SetTimer(nullptr, 0, seconds * 1000, [](HWND, UINT, UINT_PTR, DWORD) { PostQuitMessage(0); });
     HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\dd-test-ready");
     if (e) SetEvent(e);
     MSG m;
@@ -45,9 +45,9 @@ static bool stole() {
     GetWindowThreadProcessId(GetForegroundWindow(), &p);
     return p == g_child;
 }
-int wmain(int n, wchar_t**) {
+int wmain(int n, wchar_t** v) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (n > 1) return child();
+    if (n > 1) return child(n > 2 ? _wtoi(v[2]) : 40);
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetConsoleOutputCP(CP_UTF8);
     (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

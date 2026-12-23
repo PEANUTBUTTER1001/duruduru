@@ -1,0 +1,219 @@
+// 앱 전체의 상태와 명령. 편집 창, 빠른 배치, 트레이, 단축키가 같은 명령을 사용
+#pragma once
+#include <memory>
+
+#include "../core/book.h"
+#include "../win/platform.h"
+#include "surface.h"
+
+namespace dd {
+
+struct Snap {  // 편집 되돌리기용 상태
+    int layout = 0, sel = 0;
+    std::vector<Area> areas;
+    std::map<int, WinKey> links;
+};
+struct Snack {
+    std::wstring text;
+    bool notes = false, undo = false;
+    std::optional<Snap> back;
+};
+struct Dialog {
+    enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes } type = None;
+    std::wstring title, body, value, err;
+    struct B { std::wstring text; Btn kind; Fn run; };
+    std::vector<B> btns;
+    std::function<void(const std::wstring&)> ok;
+    int tab = 0;
+    // 수치로 추가
+    std::wstring mon;
+    std::array<std::wstring, 4> num;
+    // 창 선택
+    int area = 0, slot = 0;
+    bool replace = false;
+    WinKey win;
+    MatchResult match;
+    std::map<int, WinKey> pick;
+};
+struct KeyDef {
+    std::wstring id, label;
+    Hotkey key;
+    Fn run;
+    bool failed = false;
+};
+
+class Editor;
+class QuickWnd;
+
+class App {
+public:
+    WinPlatform os;
+    Engine engine{os};
+    Book book;
+    Settings set;
+
+    // 편집 화면 상태
+    std::wstring view = L"all", query, fieldMsg;
+    int sel = 0, cond = 0;
+    bool freeOnly = false, draw = false, learned = false;
+    std::optional<Snack> snack;
+    std::vector<Note> notes;
+    std::wstring notesMsg;
+    Dialog dlg;
+    std::wstring capId, capErr;  // 단축키 입력 중인 항목
+
+    bool start(bool toTray);
+    void showEditor();
+    void hideEditor();
+    void closeEditor();
+    void quit();
+    void refresh();
+    void redraw();
+    LRESULT control(HWND h, UINT m, WPARAM w, LPARAM l);
+
+    Layout& draft() { return book.draft; }
+    Area* area(int id) { return book.draft.area(id); }
+    std::vector<std::wstring> viewable();
+    Rect workOf(const std::wstring& mon) { return engine.monInfo(book.draft, mon).work; }
+    std::wstring programName(const std::wstring& exe) const;
+    const Window* sample(const std::wstring& exe) const;
+    std::wstring guide();
+
+    // 명령
+    void say(const std::wstring& t, bool result = false, std::optional<Snap> back = {});
+    void applyGui();
+    void applyHot(int layout);
+    void applyPreset(int layout);
+    void finishApply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui);
+    void restore(bool gui);
+    void save();
+    void guard(Fn next);
+    void loadPreset(int id);
+    void newLayout();
+    void assign(int area, WinKey w, int slot = 0);
+    void assignActive(int area);
+    void addArea(const std::wstring& mon, Rect r);
+    void deleteArea(int id);
+    void useTemplate(const std::wstring& mon, int i);
+    void undoEdit(const Snap& s);
+    void setRatioOf(int area, bool width, double f);
+    void showNotes();
+    void openSettings(int tab = 0);
+    void toggleQuick();
+    void openQuick(int layout = 0);
+
+    std::vector<KeyDef> keys();
+    void setKey(const std::wstring& id, Hotkey k);
+    bool keyFailed(const std::wstring& id) const { return failed_.contains(id); }
+    void startCapture(const std::wstring& id);
+    void stopCapture();
+    void captured(Hotkey k);
+    void updateKeys(bool warn);
+    void toast(const std::wstring& head, const std::wstring& body, const std::wstring& btn = L"", Fn run = nullptr);
+    bool persist();
+    bool autoStart() const;
+    void setAutoStart(bool on);
+    std::vector<MenuItem> layoutMenu(bool tray);
+
+    HWND ctl = nullptr;
+    std::unique_ptr<Editor> editor;
+    std::unique_ptr<QuickWnd> quick;
+
+private:
+    void loadFile();
+    void tray(DWORD op);
+    void trayMenu(POINT p);
+    void clearView();
+    std::wstring dir_;
+    bool readOnly_ = false, exiting_ = false;
+    std::set<std::wstring> failed_;
+    std::map<int, std::wstring> keyIds_;  // 등록 번호 → 항목
+    std::vector<std::pair<std::wstring, Hotkey>> keySig_;
+    HHOOK hook_ = nullptr;
+    UINT taskbarMsg_ = 0;
+};
+extern App* g_app;
+std::wstring keyText(Hotkey k);
+std::vector<std::wstring> keyParts(Hotkey k);
+
+// ---- 여러 화면에서 함께 쓰는 그림 ----
+struct MapView {  // 모니터 좌표를 화면 좌표로 변환
+    std::vector<std::wstring> ids;
+    std::map<std::wstring, Monitor> mons;  // 그림에 표시할 위치. 연결되지 않은 모니터는 겹치지 않게 옮겨 놓음
+    Rect load(const Layout& l);            // ids의 모니터를 불러오고 전체 범위를 반환
+    Rect work(const std::wstring& id) const;
+    float s = 1, ox = 0, oy = 0;
+    R at(const Rect& r) const { return {(r.x - ox) * s, (r.y - oy) * s, r.w * s, r.h * s}; }
+    Pt from(Pt p) const { return {p.x / s + ox, p.y / s + oy}; }
+};
+void drawLocator(Surface& u, const Window& w, R r, bool onDark = false);
+void drawLayout(Surface& u, const Layout& l, R r);
+void drawMonitor(Surface& u, const MapView& v, const Monitor& m, bool on, bool showSize);
+struct TileOpt { bool size = false, gone = false, need = false, drop = false, hover = false; std::wstring empty; };
+void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R r, const TileOpt& o);
+void drawWinIcon(Surface& u, const Window& w, R r);
+void drawKeys(Surface& u, Hotkey k, R r);
+
+class Editor : public Surface {
+public:
+    bool open();
+    void show();
+    void frontAfterApply();
+
+protected:
+    void build() override;
+    bool onKey(UINT vk) override;
+    LRESULT onMessage(UINT m, WPARAM w, LPARAM l) override;
+
+private:
+    void topBar(R r);
+    void windowList(R r);
+    void plan(R r);
+    void canvas(R r);
+    void areaPanel(R r);
+    void detail(R r, float& y, Area& a);
+    void snackBar(R body, bool tpls);
+    void dialog(R all);
+    void settings(R d);
+    float keyRow(const KeyDef& k, float x, float y, float w);
+    float keyBox(const std::wstring& id, Hotkey k, R r);
+    float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter);
+    void downOnCanvas(Pt p);
+    void moveArea(int id, Rect o, std::wstring mon, Pt from, Pt p, bool free);
+    void sizeArea(int id, int dir, Rect o, Pt from, Pt p, bool free);
+    float snap(float v, const std::vector<int>& c, float th, bool x, const std::wstring& mon);
+    void dragWindow(WinKey w, Pt p);
+    void dropWindow(WinKey w, int area, Pt p);
+    void slotMenu(int area, int slot, R at);
+
+    MapView cv_;
+    R canvas_, caption_;
+    std::vector<float> gx_, gy_;  // 맞춤 안내선(모니터 좌표)
+    std::optional<std::pair<std::wstring, Rect>> drawing_;
+    std::wstring ghost_;
+    std::vector<std::pair<int, R>> drops_;
+    int drop_ = 0;
+    bool freeze_ = false;
+};
+
+class QuickWnd : public Surface {
+public:
+    void open(int layout, WinKey active, HWND prev);
+    void close(bool restoreFocus);
+
+protected:
+    void build() override;
+    bool onKey(UINT vk) override;
+    LRESULT onMessage(UINT m, WPARAM w, LPARAM l) override;
+
+private:
+    void commit();
+    Quick q_;
+    HWND prev_ = nullptr;
+    std::vector<std::pair<int, R>> drops_;
+    int drop_ = 0;
+    std::wstring ghost_;
+    bool follow_ = false;
+};
+
+}  // namespace dd

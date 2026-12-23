@@ -1,0 +1,188 @@
+"""화면 자동 검증. 시험용 창만 대상으로 하고 사용자의 창, 설정, 포커스를 바꾸지 않음.
+사용법: python tests/ui_tests.py <빌드 폴더> [light|dark]   (Pillow 필요)"""
+import ctypes as C, json, os, shutil, subprocess, sys, tempfile, time
+from ctypes import wintypes as W
+from PIL import Image
+
+U, G = C.WinDLL('user32', use_last_error=True), C.WinDLL('gdi32')
+U.SetProcessDpiAwarenessContext(C.c_void_p(-4))
+U.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t, W.UINT, W.UINT, C.c_void_p]
+U.PostMessageW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]
+U.FindWindowW.restype = U.GetWindowDC.restype = U.GetForegroundWindow.restype = W.HWND
+for f in ('CreateCompatibleDC', 'CreateCompatibleBitmap', 'SelectObject'): getattr(G, f).restype = C.c_void_p
+B = os.path.abspath(sys.argv[1]); THEME = sys.argv[2] if len(sys.argv) > 2 else 'light'
+OUT = os.path.join(os.path.dirname(B), 'ui-' + THEME); shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT)
+DIR = tempfile.mkdtemp(prefix='duruduru-ui-'); DATA = os.path.join(DIR, 'data.json')
+ED, QK, CT, TS, MN = 'duruduru-test.editor', 'duruduru-test.quick', 'duruduru-test.control', 'duruduru-test.toast', 'duruduru.menu'
+fails = n = 0
+
+def check(name, ok, extra=''):
+    global fails, n
+    n += 1
+    if not ok: fails += 1; print('FAIL', name, extra)
+def wait(f, t=5):
+    e = time.time() + t
+    while time.time() < e:
+        r = f()
+        if r: return r
+        time.sleep(.03)
+    return None
+def find(cls, vis=True): return next(iter(finds(cls, vis)), None)
+def finds(cls, vis=True):
+    out = []
+    @C.WINFUNCTYPE(C.c_bool, W.HWND, W.LPARAM)
+    def cb(h, _):
+        b = C.create_unicode_buffer(99); U.GetClassNameW(h, b, 99); p = W.DWORD(); U.GetWindowThreadProcessId(h, C.byref(p))
+        if b.value == cls and p.value == app.pid and (not vis or U.IsWindowVisible(h)): out.append(h)
+        return True
+    U.EnumWindows(cb, 0); return out
+def finds_kid():
+    out = []
+    @C.WINFUNCTYPE(C.c_bool, W.HWND, W.LPARAM)
+    def cb(h, _):
+        p = W.DWORD(); U.GetWindowThreadProcessId(h, C.byref(p))
+        if p.value == kid.pid and U.IsWindowVisible(h): out.append(h)
+        return True
+    U.EnumWindows(cb, 0); return sorted(out)
+def send(h, m, w=0, l=0): r = C.c_size_t(); U.SendMessageTimeoutW(h, m, w, l, 2, 5000, C.byref(r)); return r.value
+class View:
+    def __init__(s, cls, h=None):
+        s.h = h or wait(lambda: find(cls)); s.cls = cls
+        if not s.h: raise SystemExit(f'창 없음: {cls}')
+        s.load()
+    def load(s):
+        send(s.h, 0x8000 + 200); s.H, s.T, s.E = {}, [], None
+        for x in open(os.path.join(DIR, 'dump.txt'), encoding='utf-8-sig').read().split('\n'):
+            p = x.split('\t')
+            if p[0] == 'H': s.H[p[1]] = tuple(map(int, p[2:6]))
+            if p[0] == 'T': s.T.append(p[1]); s.cut = getattr(s, 'cut', []); len(p) > 2 and s.cut.append(p[1])
+            if p[0] == 'E': s.E = (p[1], p[2], int(p[3]))
+        return s
+    def has(s, t): s.load(); return any(t in x for x in s.T)
+    def ids(s, pre): s.load(); return [k for k in s.H if k.startswith(pre)]
+    def pt(s, i, fx=.5, fy=.5): x, y, w, h = s.load().H[i]; return int(x + w * fx), int(y + h * fy)
+    def mouse(s, m, p, w=0): send(s.h, m, w, (p[1] & 0xffff) << 16 | (p[0] & 0xffff))
+    def click(s, i, fx=.5, fy=.5): p = s.pt(i, fx, fy); s.mouse(0x201, p, 1); s.mouse(0x202, p); time.sleep(.02)
+    def drag(s, a, b, steps=6, drop=True):
+        s.mouse(0x201, a, 1)
+        for k in range(1, steps + 1): s.mouse(0x200, (a[0] + (b[0] - a[0]) * k // steps, a[1] + (b[1] - a[1]) * k // steps), 1)
+        if drop: s.mouse(0x202, b); time.sleep(.02)
+    def key(s, vk): send(s.h, 0x100, vk); time.sleep(.02)
+    def type(s, i, t, enter=True):
+        s.click(i); e = wait(lambda: s.load().E)
+        if not e: return check('입력란 열기 ' + i, False)
+        send(e[2], 0xB1, 0, -1)
+        b = C.create_unicode_buffer(t); send(e[2], 0xC2, 1, C.addressof(b)); 
+        if enter: send(e[2], 0x100, 13)
+        time.sleep(.03)
+    def shot(s, name):
+        time.sleep(.05); r = W.RECT(); U.GetWindowRect(s.h, C.byref(r)); w, h = r.right - r.left, r.bottom - r.top
+        d = U.GetWindowDC(s.h); G.CreateCompatibleBitmap.argtypes = [C.c_void_p, C.c_int, C.c_int]; m = C.c_void_p(G.CreateCompatibleDC(C.c_void_p(d))); b = C.c_void_p(G.CreateCompatibleBitmap(d, w, h)); G.SelectObject(m, b)
+        U.PrintWindow(s.h, m, 2)
+        class BI(C.Structure): _fields_ = [('a', W.DWORD), ('w', C.c_long), ('h', C.c_long), ('p', W.WORD), ('c', W.WORD), ('z', W.DWORD * 6)]
+        i = BI(40, w, -h, 1, 32); buf = C.create_string_buffer(w * h * 4); G.GetDIBits(m, b, 0, h, buf, C.byref(i), 0)
+        Image.frombuffer('RGB', (w, h), buf, 'raw', 'BGRX', 0, 1).save(os.path.join(OUT, name + '.png'))
+        G.DeleteObject(b); G.DeleteDC(m); U.ReleaseDC(s.h, W.HDC(d))
+def hot(k): send(find(CT, False), 0x312, k); time.sleep(.05)
+def menu(i):
+    m = View(MN); it = [k for k in m.H if k.startswith('i')]
+    if i >= len(it): return check('메뉴 항목', False)
+    m.click(it[i]); time.sleep(.03)
+def data(): return json.load(open(DATA, encoding='utf-8'))
+def vis(h): r = W.RECT(); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(h), 9, C.byref(r), 16); return r.left, r.top, r.right, r.bottom
+def start(*a): return subprocess.Popen([os.path.join(B, 'duruduru_uitest.exe'), *a], env=ENV)
+
+kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '55'])
+time.sleep(.6)
+ENV = {**os.environ, 'DD_TEST_DIR': DIR, 'DD_TEST_PID': str(kid.pid), 'DD_THEME': THEME}
+app = start(); fg = U.GetForegroundWindow()
+def main():
+    e = View(ED)
+    mons = [k for k in e.H if k.startswith('t') and k.endswith('0')]
+    check('시험 창 5개', e.has('5개')); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
+    # 기본 배치, 창 넣기, 적용, 복원
+    e.click(mons[0]); ar = e.ids('ar'); check('영역 2개', len(ar) == 2, ar)
+    win = e.ids('w'); win = [k for k in win if k[1:].isdigit()]; hw = [int(k[1:]) for k in win]
+    e.drag(e.pt(win[0], .3), e.pt(ar[1])); check('끌어 넣기', e.has('적용을 누르면'))
+    e.click('p' + win[1][1:]); menu(1)
+    before = [vis(h) for h in hw]; e.shot('02-assigned'); e.click('apply'); time.sleep(.1)
+    after = [vis(h) for h in hw]; check('창 2개 이동', sum(a != b for a, b in zip(before, after)) == 2, (before, after)); check('결과 알림', e.has('창 2개를 배치했습니다'))
+    e.shot('03-applied'); e.click('s:undo'); time.sleep(.1); check('되돌리기', [vis(h) for h in hw] == before)
+    e.click('apply')
+    # 저장과 형식
+    check('저장 전 파일 없음', not os.path.exists(DATA)); e.click('save'); check('저장됨 표시', e.has('저장됨')); d = data()
+    check('형식 버전', d['version'] == 1 and len(d['layouts'][0]['areas']) == 2); check('창 제목 미저장', 'dd ' not in open(DATA, encoding='utf-8').read())
+    # 수치, 비율
+    e.click(e.ids('sel')[0]); e.type('f2', '1000'); check('너비 입력', e.has('1000 ×') or e.has('1000')); e.type('f0', '99999'); check('범위 안내', e.has('화면 안에 들어가도록'))
+    e.shot('04-numbers'); e.type('pw', '40'); check('비율 입력', e.has('40')); e.click('rw2'); e.type('f2', 'abc'); check('숫자 안내', e.has('숫자로 입력하세요'))
+    # 영역 드래그와 크기 조절, 그리기
+    a0 = e.ids('ar')[0]; r0 = e.load().H[a0]; e.drag(e.pt(a0), (e.pt(a0)[0] + 60, e.pt(a0)[1] + 40)); e.load()
+    if 'h10' in e.H: p = e.pt('h10'); e.drag(p, (p[0] - 60, p[1] - 60)); check('크기 조절', e.load().H != r0)
+    e.click('canvas', .01, .01); e.click('draw'); check('그리기 켜짐', 'h10' not in e.load().H)
+    x, y, w, h = e.H['canvas']; k = len(e.ids('ar')); p1, p2 = (x + 60, y + 240), (x + 200, y + 400); e.drag(p1, p2, drop=False); e.shot('05-draw'); e.mouse(0x202, p2); check('영역 그리기', len(e.ids('sel')) == 3, len(e.ids('sel')))
+    e.click('amore'); m = View(MN); m.shot('06-menu'); menu(0); check('영역 삭제', len(e.ids('sel')) == 2); e.click('s:back'); check('편집 되돌리기', len(e.ids('sel')) == 3)
+    e.click('amore'); menu(0)
+    # 수치로 추가
+    e.click('addnum'); e.type('d:n2', '50', False); e.click('d:b0'); check('수치 오류', e.has('이상이어야 합니다')); e.shot('07-addnum'); e.type('d:n2', '640'); check('수치 추가', len(e.ids('sel')) == 3)
+    # 창 상세
+    e.click('addwin'); e.shot('08-pick'); p = e.ids('d:p'); e.click(p[-1]); e.click('d:b0'); check('창 추가', len(e.ids('sm')) == 1)
+    e.click(e.ids('sm')[0]); View(MN).shot('09-slot-menu'); menu(2); check('자동 연결 설정', e.has('제목에 들어 있는 단어')); e.type(e.ids('sk')[0], '보고서'); e.shot('10-detail')
+    e.click(e.ids('sm')[0]); menu(1); check('연결 해제', e.has('제목에 ‘보고서’'))
+    # 이름, 다른 이름으로 저장
+    e.click('layouts'); View(MN).shot('11-layout-menu'); menu(3); e.type('d:name', '회의', True); check('다른 이름으로 저장', len(data()['layouts']) == 2 and e.has('회의')); check('저장됨', e.has('저장됨'))
+    # 설정
+    e.click('settings'); check('단축키 표시', e.has('빠른 배치 열기')); e.shot('12-settings')
+    c = find(CT, False); e.click('kc:0'); check('입력 대기', e.has('새 단축키를 누르세요')); send(c, 0x8002, 4, ord('K')); check('조합 안내', e.has('Ctrl 또는 Alt')); send(c, 0x8002, 7, ord('W')); check('중복 안내', e.has('에서 쓰고 있습니다')); e.shot('13-capture')
+    send(c, 0x8002, 7, 0x87); check('단축키 저장', data()['settings']['hotkeys']['apply'] == {'mods': 7, 'vk': 0x87})
+    held = [i for i in range(9) if U.RegisterHotKey(None, 700, 7, 0x86)][:1]; e.click('kc:1'); send(c, 0x8002, 7, 0x86); check('다른 프로그램 충돌', not held or e.has('다른 프로그램이 쓰고 있습니다')); U.UnregisterHotKey(None, 700); e.key(27)
+    e.click('d:t2'); e.type('d:hist', '99'); check('횟수 범위', data()['settings']['history'] == 50); e.shot('14-general'); e.click('d:done')
+    e.type('find', '최소', False); check('창 찾기', e.has('1개')); e.type('find', '', False); check('찾기 해제', e.has('5개'))
+    # 빠른 배치: 등록 번호는 1 적용, 2 복원, 3 열기, 4 빠른 배치
+    hot(4); q = View(QK); check('빠른 배치', q.has('창 고르기')); q.shot('15-quick'); q.key(40); q.key(40); q.key(ord('B')); check('글자로 넣기', any('개 배치' in t for t in q.load().T)); q.shot('16-quick-put')
+    lay = q.ids('l'); check('레이아웃 2개', len([k for k in lay if k[1:].isdigit()]) == 2, lay); q.key(13); time.sleep(.1); check('배치 후 닫힘', not find(QK))
+    hot(4); check('다시 열기', bool(wait(lambda: find(QK)))); hot(4); check('같은 키로 닫기', not find(QK)); hot(2); hot(2)
+    # 저장하지 않은 변경 확인
+    e.load(); e.click(e.ids('sel')[0]); e.type('f3', '500'); check('저장 버튼', 'save' in e.load().H); e.click('layouts'); menu(0)
+    if e.has('변경한 내용을 저장할까요'): e.shot('17-guard'); e.click('d:b2')
+    else: e.click('layouts'); menu(1); check('저장 확인', e.has('변경한 내용을 저장할까요')); e.shot('17-guard'); e.click('d:b2')
+    # 대화 상자가 열린 상태의 단축키
+    e.click('settings'); hot(4); check('설정 중 단축키 실행', bool(find(QK)) and not e.has('빠른 배치 열기')); hot(4)
+    e.click('addnum'); hot(4); check('답이 필요한 대화 상자 유지', not find(QK) and e.has('수치로 영역 추가')); e.key(27)
+    # 작은 크기
+    U.SetWindowPos(e.h, 0, 0, 0, 940, 560, 0x16); time.sleep(.1); e.shot('18-small'); e.load(); cap = e.H['settings']; check('작은 창 버튼 겹침 없음', cap[0] > e.H['layouts'][0] + e.H['layouts'][2])
+    U.SetWindowPos(e.h, 0, 0, 0, 1280, 780, 0x16)
+    # 닫기, 중복 실행, 재시작
+    mem = lambda: int(subprocess.run(['powershell', '-NoProfile', '-c', f'(Get-Process -Id {app.pid}).PrivateMemorySize64'], capture_output=True, text=True).stdout)
+    m1 = mem(); e.click('w:x'); check('트레이로 숨김', not find(ED) and app.poll() is None); ts = finds(TS); check('상주 안내', any(View(TS, h).has('계속 실행 중') for h in ts)); [View(TS, h).shot(f'19-toast{i}') for i, h in enumerate(ts)]; m2 = mem()
+    print(f'메모리(전용): 표시 {m1/1048576:.1f}MB, 숨김 {m2/1048576:.1f}MB')
+    s = start(); check('중복 실행 종료', s.wait(8) == 0 and bool(wait(lambda: find(ED)))); check('포커스 유지', U.GetForegroundWindow() != e.h)
+    print('잘린 글자:', sorted(set(e.cut))[:12])
+try:
+    main()
+    U.PostMessageW(find(CT, False), 0x10, 0, 0); time.sleep(.3); e = find(ED)
+    if app.poll() is None and e: v = View(ED); v.has('변경한 내용') and v.click('d:b1')
+    check('정상 종료', wait(lambda: app.poll() is not None) is not None)
+    # 재시작, 손상 파일, 새 형식
+    app = start(); e = View(ED); check('재시작 후 레이아웃', e.has('저장됨')); check('재시작 후 복원 없음', 'restore' not in e.H)
+    # 후보가 여러 개: 편집 창에서는 선택 대화 상자, 단축키에서는 빠른 배치
+    hs = finds_kid(); old = [vis(h) for h in hs]
+    e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
+    check('고르기 전 이동 없음', [vis(h) for h in hs] == old); e.click('d:b0'); time.sleep(.1); check('고른 창만 이동', sum(a != b for a, b in zip(old, [vis(h) for h in hs])) == 1); e.click('restore'); time.sleep(.1); check('선택 후 복원', [vis(h) for h in hs] == old)
+    app.kill(); app.wait(); app = start(); e = View(ED); hot(1); q = View(QK); check('단축키는 빠른 배치로 선택', q.has('창을 고르세요')); q.shot('21-need'); q.key(27); check('취소 시 이동 없음', [vis(h) for h in hs] == old); app.kill(); app.wait()
+    # 연결되지 않은 모니터의 영역
+    d = data(); keep = open(DATA, encoding='utf-8').read()
+    for l in d['layouts']:
+        for x in l['areas']: x['monitor'] = 'GONE'
+        for x in l['monitors'][:1]: x['id'], x['name'] = 'GONE', '회사 모니터'
+    json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); check('분리 안내', e.has('연결되어 있지 않습니다')); e.shot('22-missing')
+    a = e.ids('ar')[-1]; r = e.load().H[a]; p = e.pt(a, .5, .6); e.drag(p, (p[0], p[1] + 30)); r2 = e.load().H[a]; check('분리 모니터 영역 이동', r2[0] == r[0] and 0 <= r2[1] - r[1] <= 31, (r, r2)); e.click('layouts'); menu(0)
+    if e.has('변경한 내용을 저장할까요'): e.click('d:b1')
+    e.click('apply'); check('건너뛴 이유', e.has('배치하지 못') or e.has('연결') ); check('분리 시 이동 없음', [vis(h) for h in hs] == old); e.shot('23-skipped'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    good = open(DATA, encoding='utf-8').read(); open(DATA, 'w').write('{broken'); app = start(); t = View(TS); check('손상 안내', t.has('손상')); check('손상 파일 보관', any(f.endswith('.bak') for f in os.listdir(DIR))); app.kill(); app.wait()
+    open(DATA, 'w', encoding='utf-8').write('{"version": 9}'); app = start(); t = View(TS); check('새 형식 안내', t.has('더 새로운 버전')); View(ED).click('settings'); v = View(ED); v.click('kxc:0'); check('새 형식 보존', open(DATA).read() == '{"version": 9}'); app.kill(); app.wait()
+    app = start('--tray'); time.sleep(.5); check('트레이로 시작', app.poll() is None and not find(ED))
+finally:
+    for p in (app, kid):
+        if p.poll() is None: p.kill()
+    shutil.rmtree(DIR, ignore_errors=True)
+print(f'ui({THEME}): {n} checks, {fails} failed'); sys.exit(bool(fails))
