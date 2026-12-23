@@ -1197,11 +1197,14 @@ float Editor::keyRow(const KeyDef& k, float x, float y, float w) {
 }
 
 // ---- 대화 상자 ----
-float Editor::pickRow(const wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t letter) {
+float Editor::pickRow(const wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t letter, bool many) {
     App& A = *g_app;
     if (on) fill(r, T.panel2, 7);
     else if (!off && hot(r)) fill(r, T.hover, 7);
-    radio({r.x + 10, r.y, 16, r.h}, on);
+    if (const R c{r.x + 10, r.y + (r.h - 16) / 2, 16, 16}; many) {
+        fill(c, on ? T.on : T.field, 4);
+        on ? glyph("ck", c.x + 2, c.y + 2, 12, T.white) : frame(c, T.line2, 1.5f, 4);
+    } else radio({r.x + 10, r.y, 16, r.h}, on);
     drawWinIcon(*this, w, {r.x + 37, r.y + (r.h - 20) / 2, 20, 20});
     float e = r.r() - 10;
     if (letter) {
@@ -1238,6 +1241,8 @@ void Editor::dialog(R all) {
     float bh = 0, bodyText = d.body.empty() ? 0 : measure(d.body, fBody, in).height + 14;
     auto here = A.engine.hereWins();
     wstring intro;
+    const auto asks = d.type == Dialog::Match ? A.engine.choices(A.draft(), d.match.vague) : std::vector<Choice>{};
+    auto askH = [](const Choice& c) { return 42 + c.cand.size() * 51.f + (c.many() ? 0 : 41) + 7 + 12; };
     switch (d.type) {
         case Dialog::Settings: bh = std::min(470.f - 122, maxBody); break;
         case Dialog::Help: bh = std::min(452.f, maxBody); break;
@@ -1252,7 +1257,7 @@ void Editor::dialog(R all) {
         case Dialog::Match:
             intro = L"자동으로 정할 수 없는 자리가 있습니다. 위치를 보고 원하는 창을 고르세요.";
             bh = 34;
-            for (auto& i : d.match.vague) bh += 42 + (i.cand.size() + 1) * 51.f - 10 + 24;
+            for (auto& c : asks) bh += askH(c) + 5;
             break;
         case Dialog::Notes:
             intro = A.notesMsg;
@@ -1342,43 +1347,49 @@ void Editor::dialog(R all) {
             if (here.empty()) text(L"열려 있는 창이 없습니다.", {x, yy, in, 60}, fBody, T.ink3, kCenter), yy += 80;
             ft = {{L"취소", Btn::Normal, close, true}, {d.replace ? L"교체" : L"넣기", Btn::Primary, [] { Dialog d = g_app->dlg; g_app->dlg = {}; g_app->assign(d.area, d.win, d.slot); }, (bool)d.win}};
         } else if (d.type == Dialog::Match) {
-            for (auto& i : d.match.vague) {
-                const Area* a = A.area(i.area);
-                auto seats = A.draft().slotsOf(i.area);
-                if (!seats) continue;
-                wstring exe;
+            for (auto& c : asks) {
+                const Area* a = A.area(c.area);
+                const bool many = c.many();
+                const int slot = c.slots[0];
                 int nth = 0, same = 0;
-                for (auto& s : *seats) if (s.id == i.slot) exe = s.exe;
-                for (auto& o : d.match.vague) if (o.area == i.area) { ++same; if (&o == &i) nth = same; }
-                float ch0 = 42 + i.cand.size() * 51.f + 41 + 7;
-                if (&i != &d.match.vague.back()) line({x, yy + ch0 + 4}, {x + in, yy + ch0 + 4}, T.line);
+                for (auto& o : asks) if (o.area == c.area) { ++same; if (&o == &c) nth = same; }
+                auto& got = d.pick[slot];
+                const float ch0 = askH(c) - 12;
+                if (&c != &asks.back()) line({x, yy + ch0 + 4}, {x + in, yy + ch0 + 4}, T.line);
                 a ? tag(a->letter, {x, yy + 11, 22, 22}) : drawMinTag(*this, {x, yy + 11, 22, 22});
-                text((a ? L"" : L"최소화할 ") + A.programName(exe) + (same > 1 ? L", " + to_wstring(nth) + L"번째 자리" : L""), {x + 32, yy + 11, in - 32, 22}, fBold, T.ink);
+                float tw = 0;
+                if (many) {
+                    const int more = (int)got.size() - (int)c.slots.size();
+                    const wstring n = got.empty() ? L"여러 개 선택 가능" : to_wstring(got.size()) + L"개 선택" + (more > 0 ? L", 자리 " + to_wstring(more) + L"개 추가" : L"");
+                    tw = width(n, fSmall) + 12, text(n, {x + in - tw, yy + 11, tw, 22}, fSmall, T.ink3, kRight);
+                }
+                text((a ? L"" : L"최소화할 ") + A.programName(c.exe) + (many ? c.kw.empty() ? L"" : L", 제목에 ‘" + c.kw + L"’" : same > 1 ? L", " + to_wstring(nth) + L"번째 자리" : L""), {x + 32, yy + 11, in - 32 - tw, 22}, fBold, T.ink);
                 float ry = yy + 42;
-                auto cur = d.pick.contains(i.slot) ? d.pick[i.slot] : WinKey{};
-                for (auto k : i.cand) {
+                for (auto k : c.cand) {
                     auto v = A.engine.win(k);
                     if (!v) continue;
-                    bool used = std::any_of(d.pick.begin(), d.pick.end(), [&](auto& p) { return p.second == k && p.first != i.slot; });
-                    ry += pickRow(L"d:m" + to_wstring(i.slot) + L":" + to_wstring(k.hwnd), *v, {x - 10, ry, in + 20, 50}, cur == k, used, [s = i.slot, k] { g_app->dlg.pick[s] = k; }, 0);
+                    const bool on = std::find(got.begin(), got.end(), k) != got.end();
+                    const bool used = !on && std::any_of(d.pick.begin(), d.pick.end(), [&](auto& p) { return std::find(p.second.begin(), p.second.end(), k) != p.second.end() && p.first != slot; });
+                    ry += pickRow(L"d:m" + to_wstring(slot) + L":" + to_wstring(k.hwnd), *v, {x - 10, ry, in + 20, 50}, on, used, [slot, k, many] {
+                        auto& p = g_app->dlg.pick[slot];
+                        if (!many) p = {k};
+                        else if (!std::erase(p, k)) p.push_back(k);
+                    }, 0, many);
                 }
-                R e{x - 10, ry, in + 20, 40};
-                if (!cur) fill(e, T.panel2, 7);
-                else if (hot(e)) fill(e, T.hover, 7);
-                radio({e.x + 10, e.y, 16, e.h}, !cur), text(L"비워 두기", {e.x + 37, e.y, 200, e.h}, fBody, T.ink);
-                hit(L"d:e" + to_wstring(i.slot), e, [s = i.slot] { g_app->dlg.pick.erase(s); });
+                if (!many) {
+                    R e{x - 10, ry, in + 20, 40};
+                    if (got.empty()) fill(e, T.panel2, 7);
+                    else if (hot(e)) fill(e, T.hover, 7);
+                    radio({e.x + 10, e.y, 16, e.h}, got.empty()), text(L"비워 두기", {e.x + 37, e.y, 200, e.h}, fBody, T.ink);
+                    hit(L"d:e" + to_wstring(slot), e, [slot] { g_app->dlg.pick.erase(slot); });
+                }
                 yy += ch0 + 12;
             }
             ft = {{L"취소", Btn::Normal, close, true}, {L"선택한 창으로 적용", Btn::Primary, [] {
                 App& A = *g_app;
                 Dialog d = A.dlg;
                 A.dlg = {};
-                std::vector<MatchItem> left;
-                for (auto& i : d.match.vague) {
-                    auto p = d.pick.find(i.slot);
-                    if (p != d.pick.end() && A.engine.win(p->second)) A.engine.link(A.draft(), i.area, i.slot, p->second);
-                    else left.push_back(i);
-                }
+                const auto left = A.engine.choose(A.draft(), d.match.vague, d.pick);
                 A.finishApply(A.draft(), d.match.sure, left, true);
             }, true}};
         } else if (d.type == Dialog::Notes) {

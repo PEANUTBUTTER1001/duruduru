@@ -331,6 +331,36 @@ MatchResult Engine::match(const Layout& l) const {
     }
     return r;
 }
+std::vector<Choice> Engine::choices(const Layout& l, const std::vector<MatchItem>& vague) const {
+    std::vector<Choice> v;
+    for (auto& e : vague) {
+        auto in = l.slotsOf(e.area);
+        if (!in) continue;
+        auto s = std::find_if(in->begin(), in->end(), [&](const Slot& x) { return x.id == e.slot; });
+        if (s == in->end()) continue;
+        auto same = std::find_if(v.begin(), v.end(), [&](const Choice& c) { return c.many() && e.area == c.area && c.exe == s->exe && c.kw == s->kw; });
+        if (same != v.end()) same->slots.push_back(e.slot);
+        else v.push_back({e.area, s->exe, s->kw, {e.slot}, e.cand});
+    }
+    return v;
+}
+std::vector<MatchItem> Engine::choose(Layout& l, const std::vector<MatchItem>& vague, const std::map<int, std::vector<WinKey>>& pick) {
+    std::vector<MatchItem> left;
+    for (auto& c : choices(l, vague)) {
+        std::vector<WinKey> got;
+        if (auto p = pick.find(c.slots[0]); p != pick.end())
+            for (WinKey k : p->second)
+                if (win(k)) got.push_back(k);
+        for (size_t i = 0; i < c.slots.size(); ++i)
+            if (i < got.size()) link(l, c.area, c.slots[i], got[i]);
+            else left.push_back({c.area, c.slots[i], c.cand});
+        for (size_t i = c.slots.size(); c.many() && i < got.size(); ++i) {
+            Slot s = *std::find_if(l.mins.begin(), l.mins.end(), [&](const Slot& x) { return x.id == c.slots[0]; });
+            s.id = newId(), l.mins.push_back(s), link(l, c.area, s.id, got[i]);
+        }
+    }
+    return left;
+}
 std::vector<int> Engine::askAreas(const Layout& l, const MatchResult& m) const {
     std::vector<int> need, all;
     auto vague = [&](int id) { return std::any_of(m.vague.begin(), m.vague.end(), [&](auto& e) { return e.area == id; }); };

@@ -81,6 +81,13 @@ struct MatchItem {
 struct MatchResult {
     std::vector<MatchItem> sure, vague;
 };
+struct Choice {  // 사용자가 창을 고를 목록 하나. 최소화 칸에서 조건이 같은 자리는 하나로 묶고 여러 창을 받음
+    int area = 0;
+    std::wstring exe, kw;
+    std::vector<int> slots;
+    std::vector<WinKey> cand;
+    bool many() const { return area == kMinTray; }
+};
 
 struct Quick {
     Layout layout;
@@ -146,6 +153,9 @@ public:
     void setSub(const std::wstring& lost, const std::wstring& use);
 
     MatchResult match(const Layout& l) const;
+    std::vector<Choice> choices(const Layout& l, const std::vector<MatchItem>& vague) const;
+    // 고른 창을 연결하고 비워 둔 자리를 돌려줌. pick의 키는 목록의 첫 자리. 최소화 칸은 자리보다 많이 고르면 자리를 추가
+    std::vector<MatchItem> choose(Layout& l, const std::vector<MatchItem>& vague, const std::map<int, std::vector<WinKey>>& pick);
     std::vector<int> askAreas(const Layout& l, const MatchResult& m) const;
     Outcome apply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui);
     Outcome restore();
