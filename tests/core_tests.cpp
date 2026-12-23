@@ -352,6 +352,18 @@ static void storage() {
     for (size_t i = 0; i < t.size(); i += 7) { Settings x; Book y; CHECK(deserialize(t.substr(0, i), x, y) == LoadResult::Broken); }
     v.b.removeCurrent(), CHECK(v.b.presets.size() == 1 && v.b.draft.name == L"업무 🖥");
 }
+static void dropSize() {
+    Env v;
+    const Monitor lg = *v.e.mon(L"lg");
+    CHECK((v.e.sizeOn(*v.e.win(K(1)), lg) == Rect{0, 0, 1000, 680}));
+    v.os.m[1].dpi = 144, v.e.refresh();
+    CHECK((v.e.sizeOn(*v.e.win(K(1)), *v.e.mon(L"aoc")) == Rect{0, 0, 1500, 1020}) && (v.e.sizeOn(*v.e.win(K(2)), lg) == Rect{0, 0, 600, 467}));
+    Env u;
+    u.os.tells = true, u.os.minSize[1] = {1100, 300}, u.os.maxSize[1] = {1200, 500};
+    CHECK((u.e.sizeOn(*u.e.win(K(1)), lg) == Rect{0, 0, 1100, 500}));
+    u.os.at(4).state = WinState::Max, u.os.at(4).shown = lg.work, u.os.at(5).state = WinState::Min, u.e.refresh();
+    CHECK((u.e.sizeOn(*u.e.win(K(4)), lg) == Rect{0, 0, 2560, 1400}) && (u.e.sizeOn(*u.e.win(K(5)), lg) == Rect{0, 0, 1000, 700}));
+}
 static void session() {
     auto pass = [](Env& v, int sel, Book& b, Engine& e, int& at) {
         Settings s;
@@ -386,6 +398,6 @@ static void session() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), session();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), session();
     return report("core");
 }

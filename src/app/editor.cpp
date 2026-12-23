@@ -341,19 +341,44 @@ void Editor::windowList(R r) {
 }
 void Editor::dragWindow(WinKey k, Pt p0) {
     startDrag(
-        [this, k, p0](Pt p, bool) {
+        [this, k, p0](Pt p, bool free) {
             if (ghost_.empty() && std::hypot(p.x - p0.x, p.y - p0.y) < 5) return;
             if (ghost_.empty()) { auto w = g_app->engine.win(k); ghost_ = w ? g_app->engine.label(*w) : L"창"; }
             drop_ = 0;
             for (auto& [id, r] : drops_)
                 if (r.has(p)) drop_ = id;
+            gx_.clear(), gy_.clear(), drawing_.reset();
+            if (!drop_ && canvas_.has(p)) drawing_ = dropSpot(k, p, free);
         },
         [this, k](Pt p, bool cancel) {
             int to = drop_;
             bool moved = !ghost_.empty();
-            ghost_.clear(), drop_ = 0;
-            if (moved && !cancel && to) dropWindow(k, to, p);
+            auto spot = drawing_;
+            ghost_.clear(), drop_ = 0, drawing_.reset(), gx_.clear(), gy_.clear();
+            if (!moved || cancel) return;
+            if (to) dropWindow(k, to, p);
+            else if (spot) g_app->addWindow(spot->first, spot->second, k);
         });
+}
+std::optional<std::pair<wstring, Rect>> Editor::dropSpot(WinKey k, Pt p, bool free) {
+    App& A = *g_app;
+    const Window* w = A.engine.win(k);
+    const Monitor* m = nullptr;
+    const Pt v = cv_.from(p);
+    float best = 0;
+    for (auto& id : cv_.ids) {  // 모니터 사이의 빈 곳에서는 가장 가까운 모니터
+        const Monitor* n = A.engine.mon(id);
+        if (!n) continue;
+        const Rect& f = n->full;
+        const float d = std::hypot(std::max({(float)f.x - v.x, 0.f, v.x - f.r()}), std::max({(float)f.y - v.y, 0.f, v.y - f.b()}));
+        if (!m || d < best) m = n, best = d;
+    }
+    if (!w || !m) return {};
+    Rect r = A.engine.sizeOn(*w, *m);
+    r.x = (int)std::lround(v.x - r.w / 2.f) - m->work.x, r.y = (int)std::lround(v.y - r.h / 2.f) - m->work.y;
+    fitArea(r, m->work);
+    snapMove(r, m->id, 0, free);
+    return std::pair{m->id, r};
 }
 void Editor::dropWindow(WinKey k, int id, Pt p) {
     App& A = *g_app;
@@ -738,8 +763,12 @@ void Editor::moveArea(int id, Rect o, wstring mon, Pt from, Pt p, bool free) {
     a->mon = to;
     a->r = {(int)std::lround(ow.x + o.x + v.x - u.x) - w.x, (int)std::lround(ow.y + o.y + v.y - u.y) - w.y, o.w, o.h};
     fitArea(a->r, w);
+    snapMove(a->r, to, id, free);
+}
+void Editor::snapMove(Rect& r, const wstring& mon, int id, bool free) {  // 다른 영역과 화면 끝에 맞춤
+    const Rect w = cv_.work(mon);
     float th = free ? 0 : 8 / cv_.s;
-    auto [ex, ey] = edges(to, id);
+    auto [ex, ey] = edges(mon, id);
     auto fix = [&](int& pos, int len, const std::vector<int>& c, bool x) {
         float best = th + 1;
         int d = 0, at = 0;
@@ -749,8 +778,8 @@ void Editor::moveArea(int id, Rect o, wstring mon, Pt from, Pt p, bool free) {
         if (best > th) return;
         pos += d, (x ? gx_ : gy_).push_back((float)(at + (x ? w.x : w.y)));
     };
-    fix(a->r.x, a->r.w, ex, true), fix(a->r.y, a->r.h, ey, false);
-    fitArea(a->r, w);
+    fix(r.x, r.w, ex, true), fix(r.y, r.h, ey, false);
+    fitArea(r, w);
 }
 void Editor::sizeArea(int id, int d, Rect o, Pt from, Pt p, bool free) {
     App& A = *g_app;

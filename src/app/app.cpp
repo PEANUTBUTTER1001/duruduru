@@ -413,17 +413,31 @@ void App::assignActive(int id) {
     assign(id, w->key);
     toast(L"영역 " + wstring(1, a->letter) + L"에 넣었습니다", L"‘" + name + L"’ 창은 다음 적용 때 배치됩니다.");
 }
-void App::addArea(const wstring& mon, Rect r) {
+int App::addArea(const wstring& mon, Rect r) {
     Area a;
     a.letter = freeLetter(draft());
-    if (!a.letter) return say(L"영역은 26개까지 만들 수 있습니다.");
+    if (!a.letter) return say(L"영역은 26개까지 만들 수 있습니다."), 0;
     a.id = newId(), a.mon = mon, a.r = r;
     fitArea(a.r, workOf(mon));
     draft().areas.insert(draft().areas.begin(), a);
     sel = a.id, fieldMsg.clear();
     say(L"영역 " + wstring(1, a.letter) + objParticle(a.letter) + L" 만들었습니다.");
+    return a.id;
 }
 static Snap snapOf(App& a) { return {a.draft().id, a.sel, a.draft().areas, a.engine.links}; }
+void App::addWindow(const wstring& mon, Rect r, WinKey k) {
+    const Window* w = engine.win(k);
+    if (!w) return;
+    const wstring name = engine.label(*w);
+    Snap s = snapOf(*this);
+    const int id = addArea(mon, r);
+    if (!id) return;
+    engine.assign(draft(), id, k);
+    const wchar_t c = area(id)->letter;
+    cond = 0;
+    say(L"영역 " + wstring(1, c) + objParticle(c) + L" 만들고 ‘" + name + L"’ 창을 넣었습니다.", false, s);
+    updateKeys(false), redraw();
+}
 void App::deleteArea(int id) {
     Area* a = area(id);
     if (!a) return;

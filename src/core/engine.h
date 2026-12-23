@@ -124,6 +124,7 @@ public:
     Rect filled(const Layout& l, const Area& a, const Window& w) const;  // 창이 영역 안에서 실제로 차지하는 크기
     Rect least(const Layout& l, const Area& a) const;  // 줄일 수 있는 가장 작은 영역 크기
     bool tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;
+    Rect sizeOn(const Window& w, const Monitor& m) const;  // 창의 지금 크기를 그 모니터의 배율로 환산. 위치는 0
     bool denied(const Window& w) const { return known(w).told.denied; }
     bool updateLimits();  // 크기 제한이 바뀐 창이 있으면 true
     bool canGrow(const Layout& l, const Area& a) const;
