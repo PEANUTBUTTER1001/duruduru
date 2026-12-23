@@ -166,6 +166,16 @@ Rect Engine::least(const Layout& l, const Area& a) const {
     Rect r = needed(l, t, winsOf(a)), w = monInfo(l, a.mon).work;
     return {0, 0, std::min(r.w, w.w), std::min(r.h, w.h)};
 }
+Rect Engine::sizeOn(const Window& w, const Monitor& m) const {
+    const Rect& r = w.state == WinState::Max || w.state == WinState::Full ? w.shown : w.rect;
+    const Monitor* from = monAt(r);
+    const SizeLimit k = limit(w, m.dpi);
+    auto f = [&](int v, int lo, int hi) {
+        if (from && from->dpi && from->dpi != m.dpi) v = (int)std::lround((double)v * m.dpi / from->dpi);
+        return std::max(hi ? std::min(v, hi) : v, lo);
+    };
+    return {0, 0, f(r.w, k.w, k.maxW), f(r.h, k.h, k.maxH)};
+}
 bool Engine::tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const { return !(needed(l, a, in) == a.r); }
 Rect Engine::grown(const Layout& l, const Area& a) const {
     Rect r = needed(l, a, winsOf(a));

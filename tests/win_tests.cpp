@@ -14,7 +14,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(h, m, w, l);
 }
-static int child(int seconds) {
+static int child(int seconds, bool fixed) {
     WNDCLASSW c{};
     c.lpfnWndProc = proc, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"dd-test", c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&c);
@@ -25,6 +25,10 @@ static int child(int seconds) {
     for (auto& x : d) {
         HWND h = CreateWindowExW(i == 3 ? WS_EX_APPWINDOW : 0, L"dd-test", x.t, x.st, x.x, x.y, x.w, x.h, nullptr, nullptr, c.hInstance, nullptr);
         SetWindowLongPtrW(h, GWLP_USERDATA, i++ == 2);
+        ShowWindow(h, SW_SHOWNOACTIVATE), UpdateWindow(h);
+    }
+    if (fixed) {
+        HWND h = CreateWindowExW(0, L"dd-test", L"dd 고정 크기", WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 300, 300, 464, 289, nullptr, nullptr, c.hInstance, nullptr);
         ShowWindow(h, SW_SHOWNOACTIVATE), UpdateWindow(h);
     }
     SetTimer(nullptr, 0, seconds * 1000, [](HWND, UINT, UINT_PTR, DWORD) { PostQuitMessage(0); });
@@ -47,7 +51,7 @@ static bool stole() {
 }
 int wmain(int n, wchar_t** v) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (n > 1) return child(n > 2 ? _wtoi(v[2]) : 40);
+    if (n > 1) return child(n > 2 ? _wtoi(v[2]) : 40, n == 2);  // 화면 시험은 고정 크기 창 없이 사용
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetConsoleOutputCP(CP_UTF8);
     (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -72,8 +76,8 @@ int wmain(int n, wchar_t** v) {
         Engine e(os);
         e.refresh();
         std::printf("windows %zu\n", e.wins.size());
-        CHECK(e.wins.size() == 5 && !e.mons.empty());
-        if (e.wins.size() != 5) return report("win");
+        CHECK(e.wins.size() == 6 && !e.mons.empty());
+        if (e.wins.size() != 6) return report("win");
         for (auto& m : e.mons) std::printf("monitor full %d,%d %dx%d work %dx%d dpi %u%s\n", m.full.x, m.full.y, m.full.w, m.full.h, m.work.w, m.work.h, m.dpi, m.primary ? " primary" : "");
         auto find = [&](const wchar_t* t, int k = 0) { std::vector<WinKey> r; for (auto& w : e.wins) if (w.title == t) r.push_back(w.key); std::sort(r.begin(), r.end()); return r.at(k); };
         WinKey a = find(L"dd 같은 제목", 0), b = find(L"dd 같은 제목", 1), mn = find(L"dd 최소 크기"), pop = find(L"dd 테두리 없음"), other = find(L"dd 다른 창");
@@ -131,6 +135,32 @@ int wmain(int n, wchar_t** v) {
         e.grow(l, l.areas[0].id);
         CHECK(*e.target(l, l.areas[0]) == edge);
         l.areas[0].r = {0, 0, 400, 300};
+        {  // 크기 고정 창: 영역보다 크거나 작아도 크기는 그대로, 위치만 이동
+            const WinKey fx = find(L"dd 고정 크기");
+            HWND h = handle(fx);
+            const Rect was = visibleRect(h);
+            const SizeLimit k = os.limits(*e.win(fx));
+            CHECK(k.w == was.w && k.h == was.h && k.maxW == was.w && k.maxH == was.h);
+            for (auto& d : mons) {
+                Layout q;
+                applyTemplate(q, d, templatesFor(d)[0]);
+                Area& t = q.areas[0];
+                e.assign(q, t.id, fx);
+                CHECK(e.least(q, t).w == was.w && e.least(q, t).h == was.h && e.sizeOn(*e.win(fx), m) == (Rect{0, 0, was.w, was.h}));
+                for (Rect at : {Rect{40, 60, 200, 150}, Rect{0, 0, 900, 900}, Rect{d.work.w - 200, d.work.h - 150, 200, 150}}) {
+                    t.r = at;
+                    CHECK(e.apply(q, {}, {}, true).placed == 1);
+                    const Rect g = visibleRect(h);
+                    if (d.dpi == m.dpi) CHECK(g.w == was.w && g.h == was.h);
+                    CHECK(g.x == d.work.x + std::min(at.x, d.work.w - g.w) && g.y == d.work.y + std::min(at.y, d.work.h - g.h));
+                }
+                for (int i = 0; i < 3; ++i) CHECK(e.restore().placed == 1);
+                CHECK(visibleRect(h) == was);
+            }
+            ShowWindow(h, SW_SHOWMINNOACTIVE), Sleep(150), e.refresh();
+            CHECK(IsIconic(h) && os.limits(*e.win(fx)) == k && e.win(fx)->rect == was);
+            ShowWindow(h, SW_SHOWNOACTIVATE), Sleep(150), e.refresh();
+        }
         // T12 전체 화면
         SetWindowPos(handle(pop), nullptr, m.full.x, m.full.y, m.full.w, m.full.h, SWP_NOZORDER | SWP_NOACTIVATE);
         e.refresh();

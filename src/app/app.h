@@ -94,7 +94,8 @@ public:
     void newLayout();
     void assign(int area, WinKey w, int slot = 0);
     void assignActive(int area);
-    void addArea(const std::wstring& mon, Rect r);
+    int addArea(const std::wstring& mon, Rect r);  // 만들지 못하면 0
+    void addWindow(const std::wstring& mon, Rect r, WinKey w);  // 창을 넣은 새 영역
     void deleteArea(int id);
     void useTemplate(const std::wstring& mon, int i);
     void undoEdit(const Snap& s);
@@ -191,6 +192,8 @@ private:
     void sizeArea(int id, int dir, Rect o, Pt from, Pt p, bool free);
     float snap(float v, const std::vector<int>& c, float th, bool x, const std::wstring& mon);
     void dragWindow(WinKey w, Pt p);
+    void snapMove(Rect& r, const std::wstring& mon, int id, bool free);
+    std::optional<std::pair<std::wstring, Rect>> dropSpot(WinKey k, Pt p, bool free);  // 빈 곳에 놓을 때 만들 영역
     void dropWindow(WinKey w, int area, Pt p);
     void slotMenu(int area, int slot, R at);
 

@@ -202,6 +202,15 @@ try:
     r1 = vis(mh); e.click('apply'); time.sleep(.1); check('맞춘 뒤 그대로 배치', vis(mh) == r1 and not e.has('영역보다')); e.click('restore'); time.sleep(.05)
     while 'restore' in e.load().H and vis(mh) != old[hs.index(mh)]: e.click('restore'); time.sleep(.05)
     app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 창을 빈 곳에 끌어 놓으면 지금 크기로 영역 추가
+    app = start(); e = View(ED); wk = [k for k in e.ids('w') if k[1:].isdigit()]; k = next(k for k in wk if int(k[1:]) == mh); n0 = len(e.ids('ar')); cx, cy, cw, chh = e.load().H['canvas']; v = vis(mh); sz = f'{v[2] - v[0]} × {v[3] - v[1]}'
+    p = (cx + 30, cy + chh // 2 + 40); e.drag(e.pt(k, .3), p, drop=False); check('놓기 전 크기 표시', e.has(sz) and len(e.ids('ar')) == n0, (sz, e.T)); e.shot('38-drop-preview')
+    e.mouse(0x202, p); time.sleep(.05); check('놓으면 영역 추가', len(e.ids('ar')) == n0 + 1 and e.has('만들고') and str(v[2] - v[0]) in e.T and str(v[3] - v[1]) in e.T, e.T); e.shot('39-dropped')
+    e.click('s:back'); check('추가 되돌리기', len(e.ids('ar')) == n0 and not e.has('만들고'))
+    e.drag(e.pt(k, .3), p, drop=False); send(e.h, 0x100, 27); e.mouse(0x202, p); check('Esc로 취소', len(e.ids('ar')) == n0 and not e.has(sz), e.T)
+    e.drag(e.pt(k, .3), (cx - 60, cy + 200)); check('배치 계획 밖은 무시', len(e.ids('ar')) == n0)
+    e.drag(e.pt(k, .3), e.pt(e.ids('ar')[-1], .5, .5)); check('영역 위에서는 그 영역에 넣기', len(e.ids('ar')) == n0 and e.has('dd 최소 크기'))
+    e.drag(e.pt(k, .3), p); check('넣은 창도 새 영역으로', len(e.ids('ar')) == n0 + 1); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 관리자 권한 창 안내에서 바로 전환. 권한 확인 창 대신 일반 실행으로 대체
     ENV.update(DD_TEST_LOCKED=str(mh), DD_TEST_VERB='no-such-verb'); app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[-1]) if not e.has('관리자 권한으로 실행 중') else None
     check('관리자 안내 버튼', e.has('관리자 권한으로 실행 중') and 'elevate' in e.H and 'grow' not in e.H, e.T); e.shot('35-elevate'); was = e.load().T
@@ -224,6 +233,7 @@ try:
     e.click('apply'); check('건너뛴 이유', e.has('배치하지 못') or e.has('연결') ); check('분리 시 이동 없음', [vis(h) for h in hs] == old); e.shot('23-skipped'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     good = open(DATA, encoding='utf-8').read(); open(DATA, 'w').write('{broken'); app = start(); t = View(TS); check('손상 안내', t.has('손상')); check('손상 파일 보관', any(f.endswith('.bak') for f in os.listdir(DIR))); app.kill(); app.wait()
     open(DATA, 'w', encoding='utf-8').write('{"version": 9}'); app = start(); t = View(TS); check('새 형식 안내', t.has('더 새로운 버전')); View(ED).click('settings'); v = View(ED); v.click('kxc:0'); check('새 형식 보존', open(DATA).read() == '{"version": 9}'); app.kill(); app.wait()
+    os.remove(DATA); app = start(); e = View(ED); k = [k for k in e.ids('w') if k[1:].isdigit()][0]; e.drag(e.pt(k, .3), e.pt('canvas', .4, .45)); check('첫 화면에서 끌어 추가', len(e.ids('ar')) == 1 and e.has('영역 A') and e.has('만들고'), e.T); app.kill(); app.wait()
     app = start('--tray'); time.sleep(.5); check('트레이로 시작', app.poll() is None and not find(ED))
 finally:
     for p in (app, kid):

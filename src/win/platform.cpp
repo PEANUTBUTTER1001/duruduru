@@ -29,6 +29,17 @@ Rect visibleRect(HWND h) {
     return fromRECT(r);
 }
 
+// 사용자가 테두리를 끌어 크기를 바꿀 수 없는 창. 이런 창은 최소 크기를 알리지 않고, 밖에서 크기를 바꾸면 화면이 잘리기도 함
+static bool fixedSize(HWND h) {
+    const LONG_PTR s = GetWindowLongPtrW(h, GWL_STYLE);
+    return (s & WS_CAPTION) == WS_CAPTION && !(s & WS_THICKFRAME);
+}
+// 지금 잴 수 없는 최소화·최대화 창의 투명 테두리 두께. 일반 창의 표준 값
+static int hiddenBorder(HWND h) {
+    const UINT dpi = GetDpiForWindow(h);
+    return fixedSize(h) || GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME ? GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1 : 0;
+}
+
 // ---- 모니터 ----
 std::vector<Monitor> listMonitors() {
     std::map<wstring, std::pair<wstring, wstring>> names;  // GDI 이름 → (장치 경로, 표시 이름)
@@ -173,7 +184,9 @@ bool WinPlatform::describe(HWND h, Window& w) {
     Rect full = fromRECT(mi.rcMonitor);
     auto normal = [&] {  // rcNormalPosition은 작업 영역 기준 좌표
         Rect r = fromRECT(wp.rcNormalPosition);
-        r.x += mi.rcWork.left - mi.rcMonitor.left, r.y += mi.rcWork.top - mi.rcMonitor.top;
+        const int t = hiddenBorder(h);
+        r.x += mi.rcWork.left - mi.rcMonitor.left + t, r.y += mi.rcWork.top - mi.rcMonitor.top;
+        r.w -= 2 * t, r.h -= t;
         return r;
     };
     if (IsIconic(h)) w.state = WinState::Min, w.rect = w.shown = normal();
@@ -261,7 +274,8 @@ bool WinPlatform::snapshot(const Window& w, Before& out) {
     memcpy(out.raw.data() + 4, &wp, 44);
     return true;
 }
-PlaceResult WinPlatform::place(const Window& w, const Rect& want) {
+PlaceResult WinPlatform::place(const Window& w, const Rect& target) {
+    Rect want = target;
     if (!alive(w.key)) return {Fail::Gone, {}};
     HWND h = handle(w.key);
     if (IsHungAppWindow(h)) return {Fail::Hung, {}};
@@ -282,12 +296,14 @@ PlaceResult WinPlatform::place(const Window& w, const Rect& want) {
         if (IsIconic(h) || IsZoomed(h)) ShowWindow(h, SW_SHOWNOACTIVATE);
         if (IsIconic(h) || IsZoomed(h)) return undo(Fail::Other);
     }
+    const bool fixed = fixedSize(h);  // 크기는 그대로 두고 위치만 변경
     // 투명 테두리는 창과 배율에 따라 달라 이동할 때마다 다시 측정
     Rect got;
     for (int i = 0; i < 3; ++i) {
         RECT o{};
         GetWindowRect(h, &o);
         Rect v = visibleRect(h);
+        if (fixed) want.w = v.w, want.h = v.h;
         RECT t{want.x - (v.x - o.left), want.y - (v.y - o.top), want.r() + (o.right - v.r()), want.b() + (o.bottom - v.b())};
         SetLastError(0);
         if (!moveRaw(h, t)) return undo(lastFail(h));
@@ -317,9 +333,14 @@ SizeLimit WinPlatform::limits(const Window& w) {
     int bw = (int)(o.right - o.left) - v.w, bh = (int)(o.bottom - o.top) - v.h;
     const UINT dpi = GetDpiForWindow(h);
     if (IsIconic(h) || IsZoomed(h)) {  // 지금 테두리를 잴 수 없으면 일반 창의 표준 테두리로 계산
-        const int t = GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME ? GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1 : 0;
+        const int t = hiddenBorder(h);
         bw = 2 * t, bh = t;
+        WINDOWPLACEMENT wp{sizeof wp};
+        GetWindowPlacement(h, &wp);
+        const Rect n = fromRECT(wp.rcNormalPosition);
+        v.w = n.w - bw, v.h = n.h - bh;
     }
+    if (fixedSize(h)) return {v.w, v.h, v.w, v.h, dpi};
     auto cut = [](LONG n, int border) { return std::max(0, (int)n - border); };
     return {cut(mm.ptMinTrackSize.x, bw), cut(mm.ptMinTrackSize.y, bh), cut(mm.ptMaxTrackSize.x, bw), cut(mm.ptMaxTrackSize.y, bh), dpi};
 }
@@ -359,8 +380,9 @@ Fail WinPlatform::restore(const Before& b) {
     if (b.state == WinState::Normal || b.state == WinState::Full) {
         if (IsIconic(h) || IsZoomed(h)) ShowWindow(h, SW_SHOWNOACTIVATE);
         for (int i = 0; i < 2; ++i) {  // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 한 번 더 확인
-            if (!moveRaw(h, r)) return lastFail(h);
             RECT n{};
+            if (fixedSize(h) && GetWindowRect(h, &n)) r.right = r.left + n.right - n.left, r.bottom = r.top + n.bottom - n.top;
+            if (!moveRaw(h, r)) return lastFail(h);
             GetWindowRect(h, &n);
             if (EqualRect(&n, &r)) break;
         }
