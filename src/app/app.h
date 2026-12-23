@@ -27,7 +27,7 @@ struct Dialog {
     std::function<void(const std::wstring&)> ok;
     std::function<std::wstring(const std::wstring&)> check;  // 이름 입력 검사. 있으면 빈 이름도 허용
     int max = 40;
-    int tab = 0;
+    int tab = 0, license = 0;  // license: 전문을 표시 중인 오픈소스 번호
     // 수치로 추가
     std::wstring mon;
     std::array<std::wstring, 4> num;
@@ -202,7 +202,8 @@ private:
     void dialog(R all);
     void settings(R d);
     void help(R d);
-    void sideTabs(R d, const std::vector<NavTab>& tabs);
+    void sideTabs(R d, const std::vector<NavTab>& tabs, bool lastBelow = false);  // lastBelow: 마지막 항목을 맨 아래에 배치
+    float about(float x, float y, float w);
     float keyRow(const KeyDef& k, float x, float y, float w);
     float keyBox(const std::wstring& id, Hotkey k, R r);
     float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter);

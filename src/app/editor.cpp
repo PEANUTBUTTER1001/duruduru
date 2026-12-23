@@ -8,6 +8,8 @@
 #include <cwctype>
 
 #include "app.h"
+#include "../core/json.h"
+#include "version.h"
 
 namespace dd {
 using std::to_wstring;
@@ -1372,32 +1374,71 @@ void Editor::dialog(R all) {
         fx -= 8;
     }
 }
-void Editor::sideTabs(R b, const std::vector<NavTab>& tabs) {
+void Editor::sideTabs(R b, const std::vector<NavTab>& tabs, bool lastBelow) {
     const float top = b.y + 54, bot = b.b() - 62;
     for (int i = 0; i < (int)tabs.size(); ++i) {
         R t{b.x + 10, top + 6 + i * 36, 152, 34};
+        if (lastBelow && i + 1 == (int)tabs.size()) t.y = std::max(t.y, bot - 36);
         const bool on = g_app->dlg.tab == i;
         if (on) fill(t, T.panel2, 6);
         else if (hot(t)) fill(t, T.hover, 6);
         glyph(tabs[i].glyph, t.x + 12, t.y + 9, 16, T.ink);
         text(tabs[i].text, {t.x + 37, t.y, t.w - 40, t.h}, {13, on ? 600 : 400}, T.ink);
-        hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i, g_app->dlg.err.clear(); });
+        hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i, g_app->dlg.license = 0, g_app->dlg.err.clear(); });
     }
     line({b.x + 172, top}, {b.x + 172, bot}, T.line);
+}
+// 실행 파일에 넣어 둔 라이선스 원문
+static wstring licenseText(int id) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+    auto p = g ? (const char*)LockResource(g) : nullptr;
+    return p ? wide(std::string(p, SizeofResource(nullptr, r))) : L"";
+}
+float Editor::about(float x, float y, float w) {
+    Dialog& d = g_app->dlg;
+    static const struct { const wchar_t *name, *use, *type; int text; } libs[] = {
+        {L"Microsoft C++ Standard Library", L"프로그램 실행에 사용", L"Apache License 2.0 (LLVM 예외 포함)", 101},
+        {L"Inno Setup", L"설치 프로그램에 사용", L"Inno Setup License", 102}};
+    if (d.license) {
+        auto& l = libs[d.license - 1];
+        button(L"d:licback", {x - 8, y + 4, 72, 30}, L"목록", Btn::Flat, [] { g_app->dlg.license = 0; }, true, "back");
+        text(l.name, {x + 74, y + 4, w - 74, 30}, fHead, T.ink);
+        const wstring s = licenseText(l.text);
+        const float h = measure(s, fSmall, w).height;
+        text(s, {x, y + 44, w, h}, fSmall, T.ink2, kWrap | kTop);
+        return y + 44 + h + 16;
+    }
+    logo(x, y + 13, 34);
+    text(L"duruduru", {x + 48, y + 8, w - 48, 24}, {16, 600}, T.ink);
+    text(L"버전 " L"" DD_VERSION, {x + 48, y + 32, w - 48, 20}, fBody, T.ink2);
+    y += 76;
+    text(L"오픈소스 라이선스", {x, y, w, 20}, fHead, T.ink);
+    text(L"duruduru는 아래 오픈소스 소프트웨어를 사용합니다.", {x, y + 24, w, 18}, fSmall, T.ink3), y += 54;
+    for (int i = 0; i < (int)std::size(libs); ++i) {
+        line({x, y}, {x + w, y}, T.line);
+        text(libs[i].name, {x, y + 9, w - 100, 20}, fBold, T.ink);
+        text(wstring(libs[i].type) + L", " + libs[i].use, {x, y + 30, w - 100, 18}, fSmall, T.ink3);
+        button(L"d:lic" + to_wstring(i + 1), {x + w - 86, y + 16, 86, 26}, L"전문 보기", Btn::Mini, [i] { g_app->dlg.license = i + 1; });
+        y += 58;
+    }
+    return y;
 }
 void Editor::settings(R b) {
     App& A = *g_app;
     Dialog& d = A.dlg;
-    sideTabs(b, {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}});
+    sideTabs(b, {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}, {"info", L"버전 및 라이선스"}}, true);
     float top = b.y + 54, bot = b.b() - 62;
     R box{b.x + 173, top, b.w - 175, bot - top};
-    float x = b.x + 194, w = b.w - 216, y0 = top - scroll(L"set" + to_wstring(d.tab), box), y = y0;
+    float x = b.x + 194, w = b.w - 216, y0 = top - scroll(L"set" + to_wstring(d.tab) + (d.license ? L":" + to_wstring(d.license) : L""), box), y = y0;
     if (d.tab < 2) {
         bool any = false;
         for (auto& k : A.keys())
             if (k.id[0] == (d.tab ? L'p' : L'c')) y += keyRow(k, x, y, w), any = true;
         if (!d.tab) button(L"d:kreset", {x, y + 12, 168, 26}, L"기본 단축키로 되돌리기", Btn::Mini, [] { App& A = *g_app; A.stopCapture(), A.set.keys = Settings::defaults(), A.persist(), A.updateKeys(true); }), y += 50;
         else if (!any) text(L"레이아웃을 저장하면 바로 적용하는 단축키를 지정할 수 있습니다.", {x, y + 24, w, 44}, fBody, T.ink3, kCenter | kWrap), y += 80;
+    } else if (d.tab == 4) {
+        y = about(x, y, w);
     } else if (d.tab == 3) {
         text(L"비워 두면 원래 이름으로 표시합니다.", {x, y + 8, w, 20}, fSmall, T.ink3), y += 36;
         for (auto& id : A.viewable()) {

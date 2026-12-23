@@ -13,6 +13,7 @@ add_library(dd_win STATIC src/win/platform.cpp)
 target_link_libraries(dd_win PUBLIC dd_core user32 gdi32 dwmapi shell32 shlwapi shcore ole32 oleaut32 propsys version)
 
 set(APP_SRC src/app/main.cpp src/app/app.cpp src/app/editor.cpp src/app/help.cpp src/app/quick.cpp src/app/parts.cpp src/app/surface.cpp src/app/gfx.cpp src/app/app.rc src/app/app.manifest)
+set_source_files_properties(src/app/app.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/app/version.h;${CMAKE_SOURCE_DIR}/src/app/licenses/msvc-stl.txt;${CMAKE_SOURCE_DIR}/src/app/licenses/inno-setup.txt")
 set(APP_LIBS dd_win d2d1 dwrite windowscodecs comctl32 imm32 advapi32)
 add_executable(duruduru WIN32 ${APP_SRC})
 target_link_libraries(duruduru PRIVATE ${APP_LIBS})
