@@ -1,6 +1,6 @@
 """화면 자동 검증. 시험용 창만 대상으로 하고 사용자의 창, 설정, 포커스를 바꾸지 않음.
 사용법: python tests/ui_tests.py <빌드 폴더> [light|dark]   (Pillow 필요)"""
-import ctypes as C, json, os, shutil, subprocess, sys, tempfile, time
+import ctypes as C, json, os, shutil, subprocess, sys, tempfile, time, winreg as R
 from ctypes import wintypes as W
 from PIL import Image
 
@@ -93,6 +93,10 @@ def menu(i):
     m.click(it[i]); time.sleep(.03)
 def data(): return json.load(open(DATA, encoding='utf-8'))
 def vis(h): r = W.RECT(); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(h), 9, C.byref(r), 16); return r.left, r.top, r.right, r.bottom
+def noreg():
+    for k in (r'\Explorer\StartupApproved\Run', r'\Explorer\StartupApproved', r'\Explorer', r'\Run', ''):
+        try: R.DeleteKey(R.HKEY_CURRENT_USER, r'Software\duruduru-test' + k)
+        except FileNotFoundError: pass
 def start(*a): return subprocess.Popen([os.path.join(B, 'duruduru_uitest.exe'), *a], env=ENV)
 class Other:
     """다시 실행된 시험용 앱. 직접 시작한 프로세스가 아니므로 번호로 다룸"""
@@ -151,6 +155,22 @@ def main():
     send(c, 0x8002, 7, 0x87); check('단축키 저장', data()['settings']['hotkeys']['apply'] == {'mods': 7, 'vk': 0x87})
     held = [i for i in range(9) if U.RegisterHotKey(None, 700, 7, 0x86)][:1]; e.click('kc:1'); send(c, 0x8002, 7, 0x86); check('다른 프로그램 충돌', not held or e.has('다른 프로그램이 쓰고 있습니다')); U.UnregisterHotKey(None, 700); e.key(27)
     e.click('d:t2'); e.type('d:hist', '99'); check('횟수 범위', data()['settings']['history'] == 50); e.shot('14-general')
+    # 자동 실행: 시험용 레지스트리 위치만 사용. 창으로 돌아올 때(WM_SETFOCUS) 다시 읽는지 확인
+    noreg(); off, op = 'Windows 설정에서 꺼져 있습니다', os.path.join(DIR, 'opened.txt')
+    def reg():
+        try: return R.QueryValueEx(R.OpenKey(R.HKEY_CURRENT_USER, r'Software\duruduru-test\Run'), 'duruduru-test')[0]
+        except FileNotFoundError: return None
+    def win(v, kind=R.REG_BINARY):
+        with R.CreateKey(R.HKEY_CURRENT_USER, r'Software\duruduru-test\Explorer\StartupApproved\Run') as k: R.SetValueEx(k, 'duruduru-test', 0, kind, v)
+        send(e.h, 7)
+    def lit():
+        x, y = e.pt('d:boot', 24 / 34); r, p = W.RECT(), W.POINT(0, 0); U.GetWindowRect(W.HWND(e.h), C.byref(r)); U.ClientToScreen(W.HWND(e.h), C.byref(p)); e.shot('14-boot')
+        return Image.open(os.path.join(OUT, '14-boot.png')).getpixel((x + p.x - r.left, y + p.y - r.top)) == (255, 255, 255)
+    send(e.h, 7); check('자동 실행 꺼짐', not lit() and not e.has(off)); e.click('d:boot'); check('자동 실행 켜기', lit() and '--tray' in (reg() or '') and not os.path.exists(op))
+    win(b'\2' + bytes(11)); check('Windows에서 켜짐', lit() and not e.has(off)); win(b'\3' + bytes(11)); check('Windows에서 꺼짐', not lit() and e.has(off)); e.shot('14-boot-off')
+    e.click('d:boot'); check('켜면 Windows 설정 열기', os.path.exists(op) and not lit() and e.has(off) and bool(reg())); os.remove(op); os.mkdir(op); e.click('d:boot'); t = wait(lambda: find(TS)); check('설정을 열지 못하면 안내', bool(t) and View(TS, t).has('자동 실행을 바꾸지 못했습니다')); os.rmdir(op); e.load()
+    for v, kind in ((b'\3', R.REG_BINARY), (b'\3' + bytes(20), R.REG_BINARY), ('3', R.REG_SZ)): win(v, kind); check(f'모르는 형식은 등록 여부로 표시 {len(v)}', lit() and not e.has(off))
+    e.click('d:boot'); check('자동 실행 끄기', not lit() and reg() is None); win(b'\3' + bytes(11)); check('등록이 없으면 꺼짐', not lit() and not e.has(off)); e.click('d:boot'); check('등록 후에도 Windows에서 꺼짐이면 설정 열기', os.path.exists(op) and e.has(off)); noreg(); os.remove(op)
     e.click('d:t4'); v = open(os.path.join(os.path.dirname(__file__), '../src/app/version.h'), encoding='utf-8').read().split('DD_VERSION "')[1].split('"')[0]; check('버전 표시', e.has('버전 ' + v) and e.has('오픈소스 라이선스')); b = e.H; check('맨 아래 항목', b['d:t4'][1] == max(b[k][1] for k in b if k.startswith('d:t'))); e.shot('71-about')
     for i, t in ((1, 'Copyright (c) Microsoft'), (2, 'Inno Setup License')): e.click(f'd:lic{i}'); check(f'라이선스 전문 {i}', e.has(t) and 'd:licback' in e.H); e.shot(f'{71 + i}-license-{i}'); r = W.RECT(); U.GetWindowRect(W.HWND(e.h), C.byref(r)); y0 = e.H['d:licback'][1]; [send(e.h, 0x20A, (0x10000 - 1200) << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; check(f'전문 스크롤 {i}', e.load().H.get('d:licback', (0, -9999))[1] < y0); e.shot(f'{73 + i}-license-end-{i}'); [send(e.h, 0x20A, 1200 << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; e.click('d:licback'); check('목록으로', 'd:lic2' in e.load().H)
     e.click('d:lic1'); e.click('d:t2'); e.click('d:t4'); check('다시 열면 목록', 'd:lic1' in e.load().H); e.click('d:done')
@@ -331,5 +351,5 @@ try:
 finally:
     for p in (app, kid):
         if p.poll() is None: p.kill()
-    shutil.rmtree(DIR, ignore_errors=True)
+    shutil.rmtree(DIR, ignore_errors=True); noreg()
 print(f'ui({THEME}): {n} checks, {fails} failed'); sys.exit(bool(fails))

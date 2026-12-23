@@ -1568,8 +1568,9 @@ void Editor::settings(R b) {
         };
         field(L"d:hist", {x + w - 92, y + 9, 92, 32}, to_wstring(A.set.hist), f);
         line({x, y + 50}, {x + w, y + 50}, T.line), y += 51;
-        text(L"Windows를 시작할 때 자동 실행", {x, y + 6, w - 60, 20}, fBody, T.ink), text(L"창을 자동으로 옮기지는 않습니다", {x, y + 26, w - 60, 18}, fSmall, T.ink3);
-        toggle(L"d:boot", {x + w - 34, y + 15, 34, 20}, A.autoStart(), [](bool on) { g_app->setAutoStart(on); });
+        const Boot boot = A.autoStart();
+        text(L"Windows를 시작할 때 자동 실행", {x, y + 6, w - 60, 20}, fBody, T.ink), text(boot == Boot::Blocked ? L"Windows 설정에서 꺼져 있습니다" : L"창을 자동으로 옮기지는 않습니다", {x, y + 26, w - 60, 18}, fSmall, T.ink3);
+        toggle(L"d:boot", {x + w - 34, y + 15, 34, 20}, boot == Boot::On, [](bool on) { g_app->setAutoStart(on); });
         y += 51;
     }
     endScroll(y - y0);
