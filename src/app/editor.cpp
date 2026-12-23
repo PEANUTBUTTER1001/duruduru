@@ -276,12 +276,8 @@ void Editor::topBar(R r) {
     cap(L"w:x", "x", L"닫기", [] { g_app->closeEditor(); }, true);
     cap(L"w:max", IsZoomed(h_) ? "rest" : "max", IsZoomed(h_) ? L"이전 크기로" : L"최대화", [this] { ShowWindow(h_, IsZoomed(h_) ? SW_RESTORE : SW_MAXIMIZE); });
     cap(L"w:min", "min", L"최소화", [this] { ShowWindow(h_, SW_MINIMIZE); });
-    e -= 6 + 62;
-    button(L"apply", {e, 10, 62, 32}, L"적용", Btn::Primary, [] { g_app->applyGui(); }, true, nullptr, keyText(A.set.keys[kApply]));
-    e -= 8 + 76;
-    button(L"restore", {e, 10, 76, 32}, L"복원", Btn::Flat, [] { g_app->restore(true); }, !A.engine.history.empty(), "undo", keyText(A.set.keys[kRestore]));
-    e -= 8 + 76;
-    button(L"settings", {e, 10, 76, 32}, L"설정", Btn::Flat, [] { g_app->openSettings(); }, true, "gear");
+    e -= 6 + 32;
+    button(L"settings", {e, 10, 32, 32}, L"", Btn::Flat, [] { g_app->openSettings(); }, true, "gear", L"설정");
     const bool wide = e - 8 - 88 - cx > 60;  // 창을 끌어 옮길 자리를 남기고, 좁으면 그림만 표시
     e -= 8 + (wide ? 88 : 32);
     button(L"help", {e, 10, wide ? 88.f : 32.f, 32}, wide ? L"도움말" : L"", Btn::Flat, [] { g_app->openHelp(); }, true, "help", wide ? L"F1" : L"도움말 (F1)");
@@ -895,6 +891,14 @@ void Editor::sizeArea(int id, int d, Rect o, Pt from, Pt p, bool free) {
 // ---- 영역 목록과 상세 ----
 void Editor::areaPanel(R r) {
     App& A = *g_app;
+    // 복원과 적용은 목록을 스크롤해도 항상 보이도록 맨 아래에 고정
+    constexpr float kFoot = 60;
+    const R foot{r.x, r.b() - kFoot, r.w, kFoot};
+    r.h -= kFoot;
+    line({foot.x, foot.y + .5f}, {foot.r(), foot.y + .5f}, T.line);
+    const float bw = std::round((foot.w - 32 - 8) * .36f);
+    button(L"restore", {foot.x + 16, foot.y + 12, bw, 36}, L"복원", Btn::Normal, [] { g_app->restore(true); }, !A.engine.history.empty(), "undo", keyText(A.set.keys[kRestore]));
+    button(L"apply", {foot.x + 16 + bw + 8, foot.y + 12, foot.w - 40 - bw, 36}, L"적용", Btn::Primary, [] { g_app->applyGui(); }, true, nullptr, keyText(A.set.keys[kApply]));
     auto& as = A.draft().areas;
     float y0 = r.y - scroll(L"right", r), y = y0;
     text(L"영역", {r.x + 16, y + 14, 80, 20}, fHead, T.ink);
@@ -909,7 +913,7 @@ void Editor::areaPanel(R r) {
         if (drop_ == a.id) fill(row, T.press, 7);
         else if (on) fill(row, T.panel2, 7), frame(row, T.line, 1, 7);
         else if (h) fill(row, T.hover, 7);
-        drops_.push_back({a.id, row});
+        if (const R d = row.clip(r); d.h > 0) drops_.push_back({a.id, d});
         tag(a.letter, {row.x + 8, row.y + 7, 22, 22});
         float e = row.r() - 8;
         hit(L"sel" + to_wstring(a.id), row, [id = a.id] {
@@ -1427,7 +1431,7 @@ float Editor::about(float x, float y, float w) {
 void Editor::settings(R b) {
     App& A = *g_app;
     Dialog& d = A.dlg;
-    sideTabs(b, {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}, {"info", L"버전 및 라이선스"}}, true);
+    sideTabs(b, {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"tune", L"일반"}, {"mon", L"모니터 이름"}, {"info", L"버전 및 라이선스"}}, true);
     float top = b.y + 54, bot = b.b() - 62;
     R box{b.x + 173, top, b.w - 175, bot - top};
     float x = b.x + 194, w = b.w - 216, y0 = top - scroll(L"set" + to_wstring(d.tab) + (d.license ? L":" + to_wstring(d.license) : L""), box), y = y0;
