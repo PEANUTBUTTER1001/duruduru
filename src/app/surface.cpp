@@ -35,6 +35,10 @@ Surface::~Surface() {
     if (h_) DestroyWindow(h_);
     if (editBrush_) DeleteObject(editBrush_);
 }
+#ifdef DD_TEST_HOOKS
+// 화면 시험 중 사용자가 다른 프로그램을 쓰면 열어 둔 메뉴·입력란·단축키 입력이 닫히므로, 이 앱의 창으로 바뀐 경우만 처리
+static bool leftApp(HWND to) { return GetWindowThreadProcessId(to, nullptr) != GetCurrentThreadId(); }
+#endif
 LRESULT CALLBACK Surface::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto s = (Surface*)GetWindowLongPtrW(h, GWLP_USERDATA);
     if (m == WM_NCCREATE) {
@@ -43,6 +47,9 @@ LRESULT CALLBACK Surface::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)s);
     }
     if (!s) return DefWindowProcW(h, m, w, l);
+#ifdef DD_TEST_HOOKS
+    if (m == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE && leftApp((HWND)l)) return 0;
+#endif
     LRESULT r = s->onMessage(m, w, l);
     if (m == WM_NCDESTROY) s->h_ = nullptr, s->tipWnd_ = nullptr, SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     return r;
@@ -386,6 +393,9 @@ LRESULT CALLBACK Surface::editProc(HWND e, UINT m, WPARAM w, LPARAM l, UINT_PTR,
     if (m == WM_CHAR && (w == L'\r' || w == L'\t' || w == 27)) return 0;
     if (m == WM_KILLFOCUS) {
         LRESULT r = DefSubclassProc(e, m, w, l);
+#ifdef DD_TEST_HOOKS
+        if (leftApp((HWND)w)) return r;
+#endif
         PostMessageW(s->h_, WM_APP + 92, (WPARAM)e, 0);
         return r;
     }
