@@ -25,7 +25,7 @@ if ($Test) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 if ($Installer) {
-    $iscc = @((Get-Command iscc -ErrorAction SilentlyContinue).Source) + (@($env:LOCALAPPDATA + '\Programs', ${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+    $iscc = @((Get-Command iscc -ErrorAction SilentlyContinue).Source) + (@("$env:LOCALAPPDATA\Programs", ${env:ProgramFiles(x86)}, $env:ProgramFiles) |
         ForEach-Object { foreach ($v in 7, 6) { "$_\Inno Setup $v\ISCC.exe" } }) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
     if (-not $iscc) { throw 'Inno Setup 6.3 이상이 필요합니다. https://jrsoftware.org/isinfo.php' }
     & $iscc /Qp "/DExe=$dir\duruduru.exe" (Join-Path $PSScriptRoot 'installer\duruduru.iss')
