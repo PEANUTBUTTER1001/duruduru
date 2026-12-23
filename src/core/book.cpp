@@ -188,4 +188,53 @@ LoadResult deserialize(const std::string& text, Settings& s, Book& b) {
     return LoadResult::Ok;
 }
 
+std::string sessionText(const Book& b, const Engine& e, int sel) {
+    Book one;
+    b.rememberMonitors(one.draft = b.draft, e);
+    one.presets = {one.draft};
+    Json j = Json::obj(), ls = Json::arr();
+    int cur = -1, at = -1;
+    for (size_t i = 0; i < b.presets.size(); ++i) if (b.presets[i].id == b.draft.id) cur = (int)i;
+    for (size_t i = 0; i < b.draft.areas.size(); ++i) {
+        auto& a = b.draft.areas[i];
+        if (a.id == sel) at = (int)i;
+        for (size_t k = 0; k < a.slots.size(); ++k)
+            if (auto l = e.links.find(a.slots[k].id); l != e.links.end()) {
+                Json x = Json::obj();
+                x.set("area", (int)i), x.set("slot", (int)k), x.set("window", std::to_string(l->second.hwnd)), x.set("process", std::to_string(l->second.pid));
+                ls.a.push_back(x);
+            }
+    }
+    j.set("layout", serialize({}, one)), j.set("count", (int)b.presets.size()), j.set("current", cur), j.set("selected", at), j.set("links", ls);
+    return j.dump();
+}
+bool restoreSession(const std::string& text, Book& b, Engine& e, int& sel) {
+    Json j;
+    Settings s;
+    Book one;
+    if (!Json::parse(text, j) || deserialize(j["layout"].s, s, one) != LoadResult::Ok || one.presets.size() != 1) return false;
+    Layout l = one.presets[0];
+    const int n = (int)b.presets.size(), cur = j["current"].num(-1);
+    if (j["count"].num(-1) == n && cur >= 0 && cur < n) {  // 저장한 레이아웃과 번호를 맞춰 변경 여부를 그대로 판단
+        const Layout& p = b.presets[cur];
+        l.id = p.id;
+        for (auto& a : l.areas)
+            for (auto& o : p.areas) {
+                if (o.letter != a.letter) continue;
+                a.id = o.id;
+                for (size_t k = 0; k < std::min(a.slots.size(), o.slots.size()); ++k) a.slots[k].id = o.slots[k].id;
+            }
+    }
+    b.draft = l;
+    auto areaAt = [&](int i) { return i >= 0 && i < (int)l.areas.size() ? &l.areas[i] : nullptr; };
+    for (auto& x : j["links"].a) {
+        auto a = areaAt(x["area"].num(-1));
+        const int k = x["slot"].num(-1);
+        const WinKey w{std::strtoull(x["window"].s.c_str(), nullptr, 10), (uint32_t)std::strtoul(x["process"].s.c_str(), nullptr, 10)};
+        if (a && k >= 0 && k < (int)a->slots.size() && e.win(w)) e.links[a->slots[k].id] = w;
+    }
+    if (auto a = areaAt(j["selected"].num(-1))) sel = a->id;
+    return true;
+}
+
 }  // namespace dd

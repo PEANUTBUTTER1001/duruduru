@@ -42,5 +42,8 @@ constexpr int kFormatVersion = 1;
 enum class LoadResult { Ok, Broken, Newer };
 std::string serialize(const Settings& s, const Book& b);
 LoadResult deserialize(const std::string& text, Settings& s, Book& b);
+// 다시 실행할 때 편집 중인 레이아웃과 넣은 창을 이어 주는 임시 정보. b는 저장 파일을 읽은 상태
+std::string sessionText(const Book& b, const Engine& e, int sel);
+bool restoreSession(const std::string& text, Book& b, Engine& e, int& sel);
 
 }  // namespace dd

@@ -352,8 +352,40 @@ static void storage() {
     for (size_t i = 0; i < t.size(); i += 7) { Settings x; Book y; CHECK(deserialize(t.substr(0, i), x, y) == LoadResult::Broken); }
     v.b.removeCurrent(), CHECK(v.b.presets.size() == 1 && v.b.draft.name == L"업무 🖥");
 }
+static void session() {
+    auto pass = [](Env& v, int sel, Book& b, Engine& e, int& at) {
+        Settings s;
+        CHECK(deserialize(serialize(s, v.b), s, b) == LoadResult::Ok);
+        at = 0;
+        return restoreSession(sessionText(v.b, v.e, sel), b, e, at);
+    };
+    Env v;
+    applyTemplate(v.b.draft, v.e.mons[0], templatesFor(v.e.mons[0])[0]);
+    v.e.assign(v.b.draft, v.A(L'A').id, K(1)), v.e.assign(v.b.draft, v.A(L'A').id, K(4)), v.e.assign(v.b.draft, v.A(L'B').id, K(2));
+    auto linked = [](Book& b, Engine& e, wchar_t c) { std::set<uint64_t> r; for (auto& a : b.draft.areas) if (a.letter == c) for (auto w : e.winsOf(a)) r.insert(w->key.hwnd); return r; };
+    for (int step = 0; step < 3; ++step) {  // 저장 전, 저장 직후, 저장한 뒤 변경
+        if (step == 1) v.b.rename(L"업무"), v.b.save(v.e);
+        if (step == 2) v.A(L'B').r.w -= 100;
+        Engine e{v.os};
+        e.refresh();
+        Book b;
+        int at = 0;
+        CHECK(pass(v, v.A(L'B').id, b, e, at));
+        CHECK(b.dirty() == (step != 1) && b.presets.size() == (step ? 1u : 0u) && (b.current() != nullptr) == (step > 0) && b.draft.name == v.b.draft.name);
+        CHECK(linked(b, e, L'A') == linked(v.b, v.e, L'A') && linked(b, e, L'B') == std::set<uint64_t>{2} && e.links.size() == 3);
+        CHECK(b.draft.area(at) && b.draft.area(at)->letter == L'B' && b.draft.area(at)->r == v.A(L'B').r);
+    }
+    v.os.w.erase(v.os.w.begin());  // 다시 실행하는 사이 닫힌 창
+    Engine e{v.os};
+    e.refresh();
+    Book b;
+    int at = 0;
+    CHECK(pass(v, 0, b, e, at) && !at && e.links.size() == 2);
+    Book keep = b;
+    for (auto t : {"", "{", "{}", "{\"layout\": \"{\"}"}) CHECK(!restoreSession(t, b, e, at) && b.draft.areas == keep.draft.areas);
+}
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), session();
     return report("core");
 }

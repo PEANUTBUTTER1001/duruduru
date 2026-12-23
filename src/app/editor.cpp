@@ -508,22 +508,25 @@ float Editor::sizeBar(const Area& a, R r, bool draw) {
     if (name.size() > 24) name = name.substr(0, 23) + L"…";
     wstring t = in.size() == 1 ? L"‘" + name + L"’ 창은 " : L"이 영역의 창은 ";
     t += limit_ ? size(n.w, n.h) + L" 픽셀보다 작아지지 않아 더 줄일 수 없습니다." : L"더 작아지지 않아 영역보다 크게 배치됩니다. 필요한 크기는 " + size(n.w, n.h) + L" 픽셀입니다.";
+    bool locked = false;
     if (!limit_ && !A.engine.tooSmall(A.draft(), a, in))
         for (auto w : in)
             if (A.engine.denied(*w)) {
                 t = L"‘" + A.engine.label(*w) + L"’ 창은 관리자 권한으로 실행 중이라 배치할 수 없습니다. duruduru도 관리자 권한으로 실행하면 배치할 수 있습니다.";
+                locked = true;
                 break;
             }
-    const bool can = !limit_ && A.engine.canGrow(A.draft(), a);
-    const wchar_t* lab = r.w < 480 ? L"맞추기" : L"영역을 창 크기에 맞추기";
-    const float bw = can ? width(lab, fBold) + 24 : 0, pad = 44 + (can ? bw + 20 : 14);
+    const bool can = !limit_ && A.engine.canGrow(A.draft(), a), up = locked && A.canElevate();
+    const wchar_t* lab = up ? (r.w < 480 ? L"권한 전환" : L"관리자 권한으로 실행") : r.w < 480 ? L"맞추기" : L"영역을 창 크기에 맞추기";
+    const float bw = can || up ? width(lab, fBold) + 24 : 0, pad = 44 + (bw > 0 ? bw + 20 : 14);
     const float tw = std::min(width(t, fBody) + 2, std::min(r.w, 720.f) - pad), h = std::max(44.f, measure(t, fBody, tw).height + 18);
     if (!draw) return h;
     R b{r.x + (r.w - tw - pad) / 2, r.y, tw + pad, h};
     fill(b, T.warn, 7);
     tag(a.letter, {b.x + 11, b.y + (h - 22) / 2, 22, 22});
     text(t, {b.x + 44, b.y, tw, h}, fBody, T.warnInk, kWrap);
-    if (can) button(L"grow", {b.r() - bw - 9, b.y + (h - 30) / 2, bw, 30}, lab, Btn::Normal, [id = a.id] { g_app->fitToWindows({id}); });
+    if (up) button(L"elevate", {b.r() - bw - 9, b.y + (h - 30) / 2, bw, 30}, lab, Btn::Normal, [] { g_app->elevate(); });
+    else if (can) button(L"grow", {b.r() - bw - 9, b.y + (h - 30) / 2, bw, 30}, lab, Btn::Normal, [id = a.id] { g_app->fitToWindows({id}); });
     return h;
 }
 void Editor::snackBar(R r, bool) {

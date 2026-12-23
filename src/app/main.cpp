@@ -9,7 +9,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
     {
         auto app = std::make_unique<dd::App>();
-        if (app->start(wcsstr(args, L"--tray") != nullptr)) {
+        if (app->start(wcsstr(args, L"--tray") != nullptr, wcsstr(args, L"--takeover") != nullptr)) {
             MSG m;
             while (GetMessageW(&m, nullptr, 0, 0) > 0) {
                 TranslateMessage(&m);
