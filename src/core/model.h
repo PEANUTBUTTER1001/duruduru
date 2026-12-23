@@ -22,6 +22,7 @@ struct Rect {
 
 constexpr int kMinW = 160, kMinH = 120;
 constexpr int kMaxAreas = 26;
+constexpr int kMinTray = -1;  // 영역 번호 자리에 쓰는 '최소화 칸'의 번호. 실제 영역은 1부터
 // 공용 창 틀 안의 실제 앱을 확인하지 못한 스토어 앱
 inline const std::wstring kUnknownApp = L"ApplicationFrameHost.exe";
 
@@ -61,9 +62,16 @@ struct Layout {
     std::wstring name;
     Hotkey hotkey;
     std::vector<Area> areas;                // 앞쪽이 화면에서 앞
+    std::vector<Slot> mins;                 // 적용할 때 최소화할 창
     std::map<std::wstring, Monitor> mons;   // 마지막으로 확인한 모니터 정보
     Area* area(int areaId);
     const Area* area(int areaId) const { return const_cast<Layout*>(this)->area(areaId); }
+    std::vector<Slot>* slotsOf(int areaId);  // 영역이나 최소화 칸의 자리. 없으면 nullptr
+    const std::vector<Slot>* slotsOf(int areaId) const { return const_cast<Layout*>(this)->slotsOf(areaId); }
+    std::vector<int> places() const;         // 모든 영역과 최소화 칸의 번호
+    bool empty() const { return areas.empty() && mins.empty(); }
+    bool same(const Layout& o) const { return areas == o.areas && mins == o.mins; }
+    void copyFrom(const Layout& o) { areas = o.areas, mins = o.mins; }
 };
 
 int newId();

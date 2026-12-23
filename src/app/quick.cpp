@@ -70,8 +70,8 @@ void QuickWnd::commit() {
     int id = q.layout.id;
     close(true);
     A.engine.quickCommit(q);
-    if (auto l = A.book.layoutOf(id); l && !(l->areas == q.layout.areas)) {
-        if (id == A.draft().id) A.draft().areas = q.layout.areas;
+    if (auto l = A.book.layoutOf(id); l && !l->same(q.layout)) {
+        if (id == A.draft().id) A.draft().copyFrom(q.layout);
         else A.book.temp[id] = q.layout;
     }
     if (id != A.draft().id && !A.book.dirty()) A.loadPreset(id);
@@ -95,6 +95,7 @@ bool QuickWnd::onKey(UINT vk) {
         return true;
     }
     if (vk == VK_RETURN && focused() == L"list") { commit(); return true; }
+    if ((vk == VK_OEM_MINUS || vk == VK_SUBTRACT) && q_.sel && !q_.layout.mins.empty()) { A.engine.quickPut(q_, kMinTray, q_.sel); focus(L"list"), showFocus(false), follow_ = true; return true; }
     if (vk >= 'A' && vk <= 'Z' && q_.sel)
         for (auto& a : q_.layout.areas)
             if (a.letter == (wchar_t)vk) { A.engine.quickPut(q_, a.id, q_.sel); focus(L"list"), showFocus(false), follow_ = true; return true; }
@@ -181,15 +182,17 @@ void QuickWnd::build() {
                     int to = drop_;
                     bool moved = !ghost_.empty();
                     ghost_.clear(), drop_ = 0;
-                    auto cur = g_app->engine.quickLink(q_, k).first;
-                    if (moved && !cancel && to && !(cur && cur->id == to)) g_app->engine.quickPut(q_, to, k);
+                    auto [cur, s] = g_app->engine.quickLink(q_, k);
+                    if (moved && !cancel && to && to != (cur ? cur->id : s ? kMinTray : 0)) g_app->engine.quickPut(q_, to, k);
                 });
         };
         hit(L"w" + to_wstring(w->key.hwnd), r, nullptr, o);
-        if (a) {
+        if (s) {
             e -= 28;
             iconBtn(L"o" + to_wstring(w->key.hwnd), {e, r.y + 12, 28, 28}, "x", L"빼기", [this, k = w->key] { g_app->engine.quickTake(q_, k), q_.sel = k; }, true, on ? T.white : Color{0, 0});
-            e -= 26, tag(a->letter, {e, r.y + 15, 22, 22}), e -= 9;
+            e -= 26;
+            a ? tag(a->letter, {e, r.y + 15, 22, 22}) : drawMinTag(*this, {e, r.y + 15, 22, 22});
+            e -= 9;
         } else e -= 4;
         e -= 46, drawLocator(*this, *w, {e, r.y + 12, 46, 28}, on);
         text(A.engine.label(*w), {r.x + 40, r.y + 7, e - r.x - 50, 20}, fBold, on ? T.white : T.ink);
@@ -201,10 +204,12 @@ void QuickWnd::build() {
     auto& l = q_.layout;
     R m{lw, 59, c.w - lw, bot - 59};
     fill(m, T.brand);
-    float cb = l.areas.size() > 1 ? 42.f : 0;
+    const bool mins = !l.mins.empty();
+    float cb = l.areas.size() > 1 || mins ? 42.f : 0;
     MapView v;
     for (auto& a : l.areas)
         if (std::find(v.ids.begin(), v.ids.end(), a.mon) == v.ids.end()) v.ids.push_back(a.mon);
+    if (v.ids.empty()) for (auto& i : A.engine.mons) v.ids.push_back(i.id);  // 최소화할 창만 있는 레이아웃
     Rect b = v.load(l);
     float mh = m.h - cb;
     v.s = std::max(.01f, std::min((m.w - 60) / b.w, (mh - 76) / b.h));
@@ -229,13 +234,21 @@ void QuickWnd::build() {
         hit(L"m" + to_wstring(a->id), r, [this, id = a->id] { if (q_.sel) g_app->engine.quickPut(q_, id, q_.sel), follow_ = true; }, o);
     }
     if (cb) {
-        float n = (float)l.areas.size(), tw = width(L"넣을 영역", fSmall) + 6 + n * 28, tx = m.x + std::max(8.f, (m.w - tw) / 2), ty = m.b() - 36;
-        text(L"넣을 영역", {tx, ty, 60, 22}, fSmall, T.onBrand2), tx += width(L"넣을 영역", fSmall) + 6;
+        const wchar_t* put = mins ? L"넣을 곳" : L"넣을 영역";
+        float n = (float)l.areas.size() + mins, tw = width(put, fSmall) + 6 + n * 28, tx = m.x + std::max(8.f, (m.w - tw) / 2), ty = m.b() - 36;
+        text(put, {tx, ty, 60, 22}, fSmall, T.onBrand2), tx += width(put, fSmall) + 6;
         for (auto& a : l.areas) {
             R t{tx, ty, 22, 22};
             fill({t.x - 1, t.y - 1, 24, 24}, T.white.alpha(hot(t) ? .9f : .35f), 6), tag(a.letter, t);
             hit(L"c" + to_wstring(a.id), t, [this, id = a.id] { if (q_.sel) g_app->engine.quickPut(q_, id, q_.sel), follow_ = true; });
             tx += 28;
+        }
+        if (mins) {  // 적용할 때 최소화
+            R t{tx, ty, 22, 22};
+            const bool ask = std::find(q_.need.begin(), q_.need.end(), kMinTray) != q_.need.end() && std::none_of(l.mins.begin(), l.mins.end(), [&](auto& s) { return q_.links.contains(s.id); });
+            fill({t.x - 1, t.y - 1, 24, 24}, T.white.alpha(hot(t) || ask || drop_ == kMinTray ? .9f : .35f), 6), drawMinTag(*this, t);
+            drops_.push_back({kMinTray, {t.x - 6, t.y - 6, 34, 34}});
+            hit(L"cmin", t, [this] { if (q_.sel) g_app->engine.quickPut(q_, kMinTray, q_.sel), follow_ = true; }, {L"적용할 때 최소화 (-)"});
         }
     }
     popClip();
@@ -250,7 +263,9 @@ void QuickWnd::build() {
     help({L"↑", L"↓"}, L"창 고르기");
     std::vector<wstring> ks;
     for (size_t i = 0; i < std::min<size_t>(3, l.areas.size()); ++i) ks.push_back(wstring(1, l.areas[i].letter));
-    help(ks, L"영역에 넣기"), help({L"Enter"}, L"배치");
+    if (!ks.empty()) help(ks, L"영역에 넣기");
+    if (mins) help({L"-"}, L"최소화");
+    help({L"Enter"}, L"배치");
     int n = A.engine.quickCount(q_);
     wstring lab = n ? L"창 " + to_wstring(n) + L"개 배치" : L"배치";
     float bw = width(lab, fBold) + 38;

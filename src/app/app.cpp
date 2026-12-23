@@ -358,13 +358,13 @@ void App::finishApply(const Layout& l, const std::vector<MatchItem>& sure, const
             body += (body.empty() ? L"" : L": ") + notes[0].text;
             if (notes.size() > 1) body += L" 외 " + std::to_wstring(notes.size() - 1) + L"건";
         }
-        toast(o.placed && !o.skipped ? L"영역보다 큰 창이 있습니다" : o.placed ? L"창 " + std::to_wstring(o.placed) + L"개 배치, " + std::to_wstring(o.skipped) + L"건 건너뜀" : L"배치한 창이 없습니다", body, notes.empty() ? L"" : L"자세히 보기", [this] { showNotes(); });
+        toast(o.placed && !o.skipped ? L"영역보다 큰 창이 있습니다" : o.placed ? L"창 " + std::to_wstring(o.placed) + L"개 " + (o.minimized ? L"적용" : L"배치") + L", " + std::to_wstring(o.skipped) + L"건 건너뜀" : L"배치한 창이 없습니다", body, notes.empty() ? L"" : L"자세히 보기", [this] { showNotes(); });
     }
     redraw();
 }
 void App::applyGui() {
     if (editor) editor->closeEdit(true);
-    if (draft().areas.empty()) return say(L"먼저 영역을 만드세요.");
+    if (draft().empty()) return say(L"먼저 영역을 만드세요.");
     engine.refresh();
     auto m = engine.match(draft());
     if (m.vague.empty()) return finishApply(draft(), m.sure, {}, true);
@@ -375,7 +375,7 @@ void App::applyHot(int id) {
     if (editor) editor->closeEdit(true);
     engine.refresh();
     auto l = book.layoutOf(id);
-    if (!l || l->areas.empty()) return toast(L"배치할 영역이 없습니다", L"duruduru에서 영역을 먼저 만드세요.");
+    if (!l || l->empty()) return toast(L"배치할 영역이 없습니다", L"duruduru에서 영역을 먼저 만드세요.");
     auto m = engine.match(*l);
     if (!engine.hereWins().empty() && !engine.askAreas(*l, m).empty()) return openQuick(id);
     finishApply(*l, m.sure, m.vague, false);
@@ -424,7 +424,7 @@ int App::addArea(const wstring& mon, Rect r) {
     say(L"영역 " + wstring(1, a.letter) + objParticle(a.letter) + L" 만들었습니다.");
     return a.id;
 }
-static Snap snapOf(App& a) { return {a.draft().id, a.sel, a.draft().areas, a.engine.links}; }
+static Snap snapOf(App& a) { return {a.draft().id, a.sel, a.draft().areas, a.draft().mins, a.engine.links}; }
 void App::addWindow(const wstring& mon, Rect r, WinKey k) {
     const Window* w = engine.win(k);
     if (!w) return;
@@ -449,8 +449,21 @@ void App::deleteArea(int id) {
     say(L"영역 " + wstring(1, c) + objParticle(c) + L" 삭제했습니다. 창은 그대로 있습니다.", false, s);
     updateKeys(false), redraw();
 }
+wstring App::placeName(int id) {
+    const Area* a = area(id);
+    return id == kMinTray ? L"최소화 칸" : a ? L"영역 " + wstring(1, a->letter) : L"";
+}
+void App::removeMin(int slot) {
+    const Window* w = engine.linked(slot);
+    const wstring name = w ? L"‘" + engine.label(*w) + L"’ 창을" : L"자리를";
+    Snap s = snapOf(*this);
+    engine.remove(draft(), kMinTray, slot);
+    cond = 0;
+    say(name + L" 최소화 칸에서 뺐습니다.", false, s);
+    redraw();
+}
 bool App::hasWindows() {
-    return std::any_of(draft().areas.begin(), draft().areas.end(), [&](auto& a) { return (view == L"all" || view == a.mon) && !a.slots.empty(); });
+    return (view == L"all" && !draft().mins.empty()) || std::any_of(draft().areas.begin(), draft().areas.end(), [&](auto& a) { return (view == L"all" || view == a.mon) && !a.slots.empty(); });
 }
 void App::resetWindows() {
     if (!hasWindows()) return;
@@ -460,8 +473,13 @@ void App::resetWindows() {
         for (auto& x : a.slots) engine.links.erase(x.id);
         a.slots.clear();
     }
+    const bool mins = view == L"all" && !draft().mins.empty();
+    if (mins) {
+        for (auto& x : draft().mins) engine.links.erase(x.id);
+        draft().mins.clear();
+    }
     cond = 0, fieldMsg.clear();
-    say(L"영역에 넣은 프로그램을 모두 비웠습니다. 영역과 창은 그대로 있습니다.", false, s);
+    say(wstring(mins ? L"영역과 최소화 칸" : L"영역") + L"에 넣은 프로그램을 모두 비웠습니다. 영역과 창은 그대로 있습니다.", false, s);
     redraw();
 }
 void App::useTemplate(const wstring& mon, int i) {
@@ -502,7 +520,7 @@ void App::undoEdit(const Snap& s0) {
     Snap s = s0;
     snack.reset();
     if (s.layout != draft().id) return;
-    draft().areas = s.areas, engine.links = s.links, sel = s.sel, cond = 0;
+    draft().areas = s.areas, draft().mins = s.mins, engine.links = s.links, sel = s.sel, cond = 0;
     engine.refresh(), updateKeys(false), redraw();
 }
 void App::setRatioOf(int id, bool width, double f) {

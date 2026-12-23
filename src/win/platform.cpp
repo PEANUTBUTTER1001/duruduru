@@ -313,6 +313,17 @@ PlaceResult WinPlatform::place(const Window& w, const Rect& target) {
     if (HWND now = GetForegroundWindow(); now != fg && now == h && IsWindow(fg)) SetForegroundWindow(fg);
     return {IsWindow(h) ? Fail::None : Fail::Gone, got};
 }
+Fail WinPlatform::minimize(const Window& w) {
+    if (!alive(w.key)) return Fail::Gone;
+    HWND h = handle(w.key);
+    if (IsHungAppWindow(h)) return Fail::Hung;
+    if (IsIconic(h)) return Fail::None;
+    if (limits(w).denied) return Fail::Elevated;
+    SetLastError(0);
+    // 쓰고 있던 창이면 다음 창이 이어서 활성화되게 하고, 아니면 지금 쓰는 창을 그대로 유지
+    ShowWindow(h, GetForegroundWindow() == h ? SW_MINIMIZE : SW_SHOWMINNOACTIVE);
+    return !IsWindow(h) ? Fail::Gone : IsIconic(h) ? Fail::None : lastFail(h);
+}
 SizeLimit WinPlatform::limits(const Window& w) {
     HWND h = handle(w.key);
     SizeLimit none;

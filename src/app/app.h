@@ -11,6 +11,7 @@ namespace dd {
 struct Snap {  // 편집 되돌리기용 상태
     int layout = 0, sel = 0;
     std::vector<Area> areas;
+    std::vector<Slot> mins;
     std::map<int, WinKey> links;
 };
 struct Snack {
@@ -97,7 +98,9 @@ public:
     int addArea(const std::wstring& mon, Rect r);  // 만들지 못하면 0
     void addWindow(const std::wstring& mon, Rect r, WinKey w);  // 창을 넣은 새 영역
     void deleteArea(int id);
-    void resetWindows();  // 보고 있는 모니터의 영역에서 넣은 프로그램을 모두 비움. 영역은 유지
+    void removeMin(int slot);  // 최소화 칸에서 빼기
+    std::wstring placeName(int area);  // '영역 A' 또는 '최소화 칸'
+    void resetWindows();  // 보고 있는 모니터의 영역에서 넣은 프로그램을 모두 비움. 전체 보기에서는 최소화 칸도 비움
     bool hasWindows();
     void useTemplate(const std::wstring& mon, int i);
     void undoEdit(const Snap& s);
@@ -160,6 +163,8 @@ struct TileOpt { Rect min; bool size = false, gone = false, need = false, drop =
 void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R r, const TileOpt& o);
 void drawWinIcon(Surface& u, const Window& w, R r);
 void drawKeys(Surface& u, Hotkey k, R r);
+void drawMinTag(Surface& u, R r);  // 영역 글자 자리에 쓰는 최소화 표시
+constexpr wchar_t kMinTag = L'-';
 
 class Editor : public Surface {
 public:
@@ -178,8 +183,11 @@ private:
     void windowList(R r);
     void plan(R r);
     void canvas(R r);
+    void minTray(R r);
     void areaPanel(R r);
     void detail(R r, float& y, Area& a);
+    void minDetail(R r, float& y);
+    void slotCards(int area, const std::wstring& title, float x, float& y, float w);
     void snackBar(R body, bool tpls);
     int areaAt(Pt p) const;  // 그림에서 이 위치의 영역. 없으면 0
     void areaMenu(int id, R at);

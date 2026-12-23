@@ -130,6 +130,10 @@ void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R
     }
     u.popClip();
 }
+void drawMinTag(Surface& u, R r) {
+    const float g = std::round(r.w * .64f);
+    u.fill(r, T.brand2, 5), u.glyph("min", r.x + (r.w - g) / 2, r.y + (r.h - g) / 2, g, T.white);
+}
 void drawKeys(Surface& u, Hotkey k, R r) {
     auto v = keyParts(k);
     float w = -3;

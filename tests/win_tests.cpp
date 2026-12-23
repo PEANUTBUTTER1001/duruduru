@@ -114,6 +114,21 @@ int wmain(int n, wchar_t** v) {
         std::printf("복원 후 포커스 유지: %s\n", !stole() ? "예" : "아니요");
         CHECK(!stole());
         ShowWindow(handle(a), SW_SHOWNOACTIVATE), ShowWindow(handle(b), SW_SHOWNOACTIVATE);
+        // 최소화 칸의 창. 다시 열면 최소화하기 전 위치
+        e.refresh(), e.resetRun();
+        {
+            Layout t = l;
+            ShowWindow(handle(b), SW_SHOWMAXIMIZED), Sleep(150), e.refresh();
+            const Rect ra = visibleRect(handle(a));
+            e.assign(t, kMinTray, a), e.assign(t, kMinTray, b);
+            auto r = e.apply(t, {}, {}, true);
+            CHECK(r.minimized == 2 && r.notes.empty() && IsIconic(handle(a)) && IsIconic(handle(b)) && !stole());
+            CHECK(e.win(a)->state == WinState::Min && !e.apply(t, {}, {}, true).changed);
+            CHECK(e.restore().placed == 2 && visibleRect(handle(a)) == ra && IsZoomed(handle(b)) && !stole());
+            e.apply(t, {}, {}, true), ShowWindow(handle(a), SW_SHOWNOACTIVATE);
+            CHECK(visibleRect(handle(a)) == ra && !IsIconic(handle(a)));
+            e.restore(), ShowWindow(handle(b), SW_SHOWNOACTIVATE), Sleep(150);
+        }
         // 최소 크기 제한과 테두리 없는 창
         e.refresh(), e.resetRun();
         l.areas[0].slots.clear(), l.areas[1].slots.clear();

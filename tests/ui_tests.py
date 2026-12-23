@@ -98,7 +98,7 @@ class Other:
     def kill(s): s.k.TerminateProcess(s.p, 0)
     def wait(s): s.k.WaitForSingleObject(s.p, 5000)
 
-kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '75'])
+kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '100'])
 time.sleep(.6)
 ENV = {**os.environ, 'DD_TEST_DIR': DIR, 'DD_TEST_PID': str(kid.pid), 'DD_THEME': THEME}
 app = start(); fg = U.GetForegroundWindow()
@@ -228,6 +228,22 @@ try:
             return 99
         r4 = [run(-1, 0), run(1, 0), run(0, -1), run(0, 1)]; check(f'아이콘 정가운데 {aw}×{ah}', abs(r4[0] - r4[1]) <= 2 and abs(r4[2] - r4[3]) <= 4 and 9 < r4[0] < 30, r4); app.kill(); app.wait()
     open(DATA, 'w', encoding='utf-8').write(keep)
+    # 최소화 칸: 끌어 놓기, 메뉴로 넣기, 옮기기, 빼기, 적용, 되돌리기, 저장
+    d = json.loads(keep); l = d['layouts'][d['current']]; l.pop('minimized', None); l['areas'] = [{**l['areas'][0], 'letter': 'A', 'rect': [100, 100, 1200, 900], 'windows': []}]; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED)
+    ws = [k for k in e.ids('w') if k[1:].isdigit()]; hs3 = [int(k[1:]) for k in ws[:3]]; old3 = [vis(h) for h in hs3]; check('최소화 칸 안내', e.has('여기로 끌어다 놓으세요') or e.has('여기에 놓으세요')); e.shot('45-min-empty')
+    p, q = e.pt(ws[0], .3), e.pt('min', .6); e.drag(p, q, drop=False); e.shot('46-min-drop'); e.mouse(0x202, q); check('끌어 넣기', len(e.ids('mc')) == 1 and e.has('최소화할 창') and len(e.ids('ar')) == 1)
+    e.click('p' + ws[1][1:]); View(MN).shot('47-min-menu'); menu(1); check('메뉴로 넣기', len(e.ids('mc')) == 2 and len(e.ids('sm')) == 2); e.click('free1'); check('배치 안 한 창에서 제외', ws[0] not in e.ids('w') and ws[2] in e.H); e.click('free0'); e.click('p' + ws[2][1:]); menu(0); e.click('min', .02); e.shot('48-min-filled')
+    e.click('apply'); check('최소화 적용', wait(lambda: [bool(U.IsIconic(h)) for h in hs3] == [True, True, False]) and e.has('1개를 배치하고 2개를 최소화했습니다'), e.T); e.shot('49-min-applied')
+    e.click('s:undo'); check('최소화 되돌리기', wait(lambda: [vis(h) for h in hs3] == old3 and not any(U.IsIconic(h) for h in hs3)), ([vis(h) for h in hs3], old3))
+    e.click('save'); s3 = data()['layouts'][data()['current']]; check('최소화 칸 저장', len(s3['minimized']) == 2 and 'dd ' not in open(DATA, encoding='utf-8').read(), s3)
+    c = e.ids('mc'); e.drag(e.pt(c[0], .4), e.pt('ar' + e.ids('ar')[0][2:], .5, .3)); m = find(MN); menu(0) if m else None; check('영역으로 옮기기', len(e.ids('mc')) == 1 and not e.has('저장됨')); e.click(e.ids('mx')[0]); check('칸에서 빼기', not e.ids('mc')); e.click('s:back'); check('빼기 되돌리기', len(e.ids('mc')) == 1)
+    e.click('min', .02); e.click(e.ids('sm')[0]); View(MN).shot('50-min-slot-menu'); menu(2); check('제목 조건', e.has('제목에 들어 있는 단어')); e.type(e.ids('sk')[0], '최소'); e.shot('51-min-cond'); e.click('addwin'); check('창 추가 화면', e.has('최소화 칸에 넣을 창')); e.shot('52-min-pick'); e.key(27); e.click('reset'); check('초기화', not e.ids('mc') and 'reset' not in e.H, e.ids('mc')); app.kill(); app.wait()
+    # 저장한 최소화 칸의 자동 연결. 맞는 창이 하나면 바로, 여러 개면 고르기
+    l['minimized'] = [{'program': 'win_tests.exe', 'keyword': '최소', 'auto': True}]; l['areas'] = []; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); check('자리 표시', len(e.ids('mc')) == 1 and e.has('자리')); e.click('apply'); check('자동 연결 후 최소화', e.has('창 1개를 최소화했습니다'), e.T); e.click('s:undo'); app.kill(); app.wait()
+    l['minimized'][0]['keyword'] = ''; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); e.click('apply'); check('여러 개면 고르기', e.has('배치할 창을 선택하세요') and e.has('최소화할 ') and not any(U.IsIconic(h) for h in hs3)); e.shot('53-min-match'); e.key(27); hot(1); q = wait(lambda: find(QK)); check('단축키는 빠른 배치로 고르기', bool(q)); 
+    if q: q = View(QK); q.shot('54-min-quick'); q.key(0xBD); check('키로 최소화 넣기', q.has('창 1개 배치')); q.shot('55-min-quick-set'); q.key(38); q.click('cmin'); check('다시 누르면 빼기', not q.has('창 1개 배치')); q.click('cmin'); q.click('ok'); check('빠른 배치로 최소화', wait(lambda: sum(bool(U.IsIconic(int(k[1:]))) for k in ws) == 1)); hot(2)
+    app.kill(); app.wait(); [U.ShowWindow(W.HWND(int(k[1:])), 4) for k in ws if U.IsIconic(int(k[1:]))]
+    d = json.loads(keep); l = d['layouts'][d['current']]; l['minimized'] = [{'program': f'long-program-name-{i}.exe', 'keyword': '', 'auto': True} for i in range(8)]; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); U.SetWindowPos(W.HWND(e.h), None, 0, 0, 940, 620, 0x16); time.sleep(.2); check('넘치는 창은 개수로 표시', 0 < len(e.ids('mc')) < 8 and any(t.startswith('외 ') for t in e.T), e.ids('mc')); e.shot('56-min-many'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 넣은 프로그램만 한 번에 비우기
     app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); a0 = {i: e.H[i][2:] for i in e.ids('ar')}; pos = vis(mh); check('초기화 전', e.has('win_tests 자리') and e.has('초기화') and 'reset' in e.H); e.shot('40-before-reset')
     e.click('reset'); e.load(); check('초기화', {i: e.H[i][2:] for i in e.ids('ar')} == a0 and e.has('모두 비웠습니다') and not e.has('win_tests 자리') and 'reset' not in e.H and vis(mh) == pos, e.T); e.shot('41-reset')
