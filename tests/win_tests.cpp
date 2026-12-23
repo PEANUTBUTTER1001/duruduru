@@ -124,6 +124,9 @@ int wmain(int n, wchar_t** v) {
         l.areas[0].r = {m.work.w - 300, m.work.h - 200, 300, 200};
         e.apply(l, {}, {}, true);
         const Rect edge = visibleRect(handle(mn));
+        ShowWindow(handle(mn), SW_SHOWMINNOACTIVE), Sleep(150);
+        CHECK(IsIconic(handle(mn)) && os.limits(*e.win(mn)) == lim);  // 최소화해도 같은 크기로 확인
+        ShowWindow(handle(mn), SW_SHOWNOACTIVATE), Sleep(150);
         CHECK(edge.r() == m.work.r() && edge.b() == m.work.b() && edge.w == real.w && edge.h == real.h);
         e.grow(l, l.areas[0].id);
         CHECK(*e.target(l, l.areas[0]) == edge);

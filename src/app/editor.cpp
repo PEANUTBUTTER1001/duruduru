@@ -439,8 +439,13 @@ void Editor::plan(R r) {
     if (!limit_ && !(s && tight(*s))) {
         s = nullptr;
         for (auto& a : A.draft().areas) if (tight(a)) { s = &a; break; }
+        auto locked = [&](const Area& a) {
+            auto in = A.engine.winsOf(a);
+            return (A.view == L"all" || A.view == a.mon) && std::any_of(in.begin(), in.end(), [&](auto w) { return A.engine.denied(*w); });
+        };
+        if (const Area* p = A.area(A.sel); !s && p && locked(*p)) s = p;  // 옮길 수 없는 창은 넣은 영역을 선택했을 때만 안내
     }
-    float used = s && (limit_ || tight(*s)) ? sizeBar(*s, {r.x + 14, y + 2, r.w - 28, 0}, false) + 6 : 0;
+    float used = s ? sizeBar(*s, {r.x + 14, y + 2, r.w - 28, 0}, false) + 6 : 0;
     float cy = limit_ ? y : y + used;  // 크기를 조절하는 동안에는 그림 위에 겹쳐 표시
     canvas({r.x, cy, r.w, r.b() - bh - cy});
     if (used) sizeBar(*s, {r.x + 14, y + 2, r.w - 28, 0}, true);
@@ -455,6 +460,12 @@ float Editor::sizeBar(const Area& a, R r, bool draw) {
     if (name.size() > 24) name = name.substr(0, 23) + L"…";
     wstring t = in.size() == 1 ? L"‘" + name + L"’ 창은 " : L"이 영역의 창은 ";
     t += limit_ ? size(n.w, n.h) + L" 픽셀보다 작아지지 않아 더 줄일 수 없습니다." : L"더 작아지지 않아 영역보다 크게 배치됩니다. 필요한 크기는 " + size(n.w, n.h) + L" 픽셀입니다.";
+    if (!limit_ && !A.engine.tooSmall(A.draft(), a, in))
+        for (auto w : in)
+            if (A.engine.denied(*w)) {
+                t = L"‘" + A.engine.label(*w) + L"’ 창은 관리자 권한으로 실행 중이라 배치할 수 없습니다. duruduru도 관리자 권한으로 실행하면 배치할 수 있습니다.";
+                break;
+            }
     const bool can = !limit_ && A.engine.canGrow(A.draft(), a);
     const wchar_t* lab = r.w < 480 ? L"맞추기" : L"영역을 창 크기에 맞추기";
     const float bw = can ? width(lab, fBold) + 24 : 0, pad = 44 + (can ? bw + 20 : 14);

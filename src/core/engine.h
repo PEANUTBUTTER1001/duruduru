@@ -44,6 +44,8 @@ struct PlaceResult {
 struct SizeLimit {  // 창이 허용하는 크기. 0은 제한이 없거나 알 수 없음
     int w = 0, h = 0, maxW = 0, maxH = 0;
     unsigned dpi = 96;
+    bool failed = false, denied = false;  // 창이 답하지 않음, 관리자 권한이라 물을 수 없음
+    bool operator==(const SizeLimit&) const = default;
 };
 
 struct Platform {
@@ -122,6 +124,8 @@ public:
     Rect filled(const Layout& l, const Area& a, const Window& w) const;  // 창이 영역 안에서 실제로 차지하는 크기
     Rect least(const Layout& l, const Area& a) const;  // 줄일 수 있는 가장 작은 영역 크기
     bool tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;
+    bool denied(const Window& w) const { return known(w).told.denied; }
+    bool updateLimits();  // 크기 제한이 바뀐 창이 있으면 true
     bool canGrow(const Layout& l, const Area& a) const;
     struct Grown { std::vector<wchar_t> cut, over; };  // 함께 줄인 영역, 겹치게 된 영역
     Grown grow(Layout& l, int areaId) const;
@@ -150,7 +154,12 @@ public:
     void quickCommit(const Quick& q);  // 연결만 확정, 배치는 apply
 
 private:
-    mutable std::map<WinKey, SizeLimit> limits_;  // 창에 물었거나 배치해서 확인한 크기
+    struct Known {
+        SizeLimit told, now;  // 창이 알려 준 크기, 배치 결과까지 반영한 크기
+        int fails = 0;
+    };
+    mutable std::map<WinKey, Known> limits_;
+    Known& known(const Window& w) const;
     SizeLimit limit(const Window& w, unsigned dpi) const;
     Rect grown(const Layout& l, const Area& a) const;
     void learn(const Window& w, const Rect& want, const Rect& got, unsigned dpi);

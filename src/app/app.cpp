@@ -208,7 +208,8 @@ void App::refresh() {
             if (std::none_of(m.begin(), m.end(), [&](auto& o) { return o.id == n.id; }) && std::any_of(draft().areas.begin(), draft().areas.end(), [&](auto& a) { return a.mon == n.id; }))
                 say(n.name + L" 모니터가 연결되었습니다. 적용을 누르면 원래 배치로 놓입니다.");
     }
-    if (w != engine.wins || m != engine.mons) redraw();
+    const bool limits = engine.updateLimits();
+    if (limits || w != engine.wins || m != engine.mons) redraw();
 }
 
 // ---- 조회 ----

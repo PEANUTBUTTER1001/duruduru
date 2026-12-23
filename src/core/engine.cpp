@@ -120,17 +120,29 @@ std::optional<Rect> Engine::target(const Layout& l, const Area& a) const {
 // ---- 창의 최소 크기 ----
 static SizeLimit scaled(SizeLimit m, unsigned dpi) {
     auto f = [&](int v) { return m.dpi == dpi || !m.dpi ? v : (int)std::lround((double)v * dpi / m.dpi); };
-    return {f(m.w), f(m.h), f(m.maxW), f(m.maxH), dpi};
+    return {f(m.w), f(m.h), f(m.maxW), f(m.maxH), dpi, m.failed, m.denied};
 }
 static bool hits(const Rect& a, const Rect& b) { return a.x < b.r() && b.x < a.r() && a.y < b.b() && b.y < a.b(); }
 
 SizeLimit Engine::limit(const Window& w, unsigned dpi) const {
-    auto i = limits_.find(w.key);
-    if (i == limits_.end()) {
-        if (w.state != WinState::Normal) return {};  // 최대화·최소화한 창은 테두리를 알 수 없어 배치한 뒤 확인
-        i = limits_.emplace(w.key, os.limits(w)).first;
+    return scaled(known(w).now, dpi);
+}
+Engine::Known& Engine::known(const Window& w) const {
+    if (auto i = limits_.find(w.key); i != limits_.end()) return i->second;
+    SizeLimit t = os.limits(w);
+    return limits_[w.key] = {t, t, t.failed};
+}
+bool Engine::updateLimits() {
+    bool changed = false;
+    for (auto& [key, k] : limits_) {  // 막 실행한 앱은 나중에 제한을 정하기도 하므로 다시 확인
+        const Window* w = win(key);
+        if (!w || k.fails >= 5) continue;  // 계속 답하지 않는 창은 더 기다리지 않음
+        SizeLimit t = os.limits(*w);
+        k.fails = t.failed ? k.fails + 1 : 0;
+        if (t.failed || t == k.told) continue;
+        k.told = k.now = t, changed = true;
     }
-    return scaled(i->second, dpi);
+    return changed;
 }
 Rect Engine::needed(const Layout& l, const Area& a, const std::vector<const Window*>& in) const {
     Rect r = a.r;
@@ -191,7 +203,7 @@ Engine::Grown Engine::grow(Layout& l, int areaId) const {
     return g;
 }
 void Engine::learn(const Window& w, const Rect& want, const Rect& got, unsigned dpi) {
-    SizeLimit& m = limits_.try_emplace(w.key, os.limits(w)).first->second;
+    SizeLimit& m = known(w).now;
     m = scaled(m, dpi);
     m.w = got.w > want.w ? got.w : std::min(m.w, got.w);
     m.h = got.h > want.h ? got.h : std::min(m.h, got.h);

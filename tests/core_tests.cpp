@@ -13,9 +13,13 @@ struct Fake : Platform {
     std::map<uint64_t, Fail> fails;
     std::map<uint64_t, std::pair<int, int>> minSize, maxSize;
     bool tells = false;  // 창이 크기 제한을 미리 알려 줌
+    std::set<uint64_t> mute, locked;
+    int asked = 0;
     SizeLimit limits(const Window& x) override {
         auto a = minSize.find(x.key.hwnd), b = maxSize.find(x.key.hwnd);
         SizeLimit l;
+        ++asked;
+        if ((l.failed = mute.contains(x.key.hwnd)) || (l.denied = locked.contains(x.key.hwnd))) return l;
         if (tells && a != minSize.end()) l.w = a->second.first, l.h = a->second.second;
         if (tells && b != maxSize.end()) l.maxW = b->second.first, l.maxH = b->second.second;
         return l;
@@ -173,7 +177,7 @@ static void sizeLimits() {
         Env v;
         v.os.tells = true, v.os.minSize[1] = {3000, 300}, v.os.at(4).state = WinState::Min, v.os.minSize[4] = {900, 900};
         v.e.refresh(), two(v, {0, 0, 2560, 700}, {0, 700, 800, 700});
-        CHECK(small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')) && !small(v, L'B'));
+        CHECK(small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')) && small(v, L'B'));  // 최소화한 창도 미리 안내
         CHECK(v.e.least(v.b.draft, v.A(L'A')).w == 2560);  // 모니터보다 큰 창은 모니터 크기까지
         v.apply();
         CHECK(v.os.at(1).rect.x == 0 && small(v, L'B'));
@@ -184,6 +188,27 @@ static void sizeLimits() {
         a->r = {0, 0, 500, 700}, v.e.assign(v.b.draft, a->id, K(3));
         Rect n = v.e.needed(v.b.draft, *a, v.e.winsOf(*a));
         CHECK(n.w == 600 && n.h == 750);
+    }
+    {  // 나중에 제한을 정한 창, 답하지 않는 창, 관리자 권한 창
+        Env v;
+        two(v, {0, 0, 300, 400}, {300, 0, 700, 1400});
+        CHECK(!small(v, L'A') && !v.e.updateLimits());
+        v.os.tells = true, v.os.minSize[1] = {392, 502};
+        CHECK(v.e.updateLimits() && small(v, L'A') && !v.e.updateLimits());
+        v.os.mute = {1};
+        CHECK(!v.e.updateLimits() && small(v, L'A'));  // 잠시 답하지 않아도 알던 크기 유지
+        for (int i = 0; i < 9; ++i) v.e.updateLimits();
+        v.os.asked = 0, v.e.updateLimits();
+        CHECK(v.os.asked == 0);  // 계속 답하지 않는 창에는 더 묻지 않음
+        v.os.locked = {5}, v.e.assign(v.b.draft, v.A(L'A').id, K(5));
+        CHECK(v.e.denied(*v.e.win(K(5))) && !v.e.denied(*v.e.win(K(1))));
+    }
+    {  // 배치해서 확인한 크기는 창의 답이 그대로면 유지
+        Env v;
+        v.os.minSize[1] = {392, 502};
+        two(v, {0, 0, 300, 400}, {300, 0, 700, 1400});
+        v.apply();
+        CHECK(small(v, L'A') && !v.e.updateLimits() && small(v, L'A'));
     }
     {  // 크기가 고정된 창
         Env v;
