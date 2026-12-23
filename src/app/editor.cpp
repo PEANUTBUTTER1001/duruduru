@@ -298,21 +298,27 @@ void Editor::windowList(R r) {
         for (auto w : v) {
             if (w->exe != x) continue;
             if (head) drawWinIcon(*this, *w, {16, y + 9, 16, 16}), text(w->program, {40, y + 7, r.w - 60, 20}, fSmall, T.ink3), y += 31, head = false;
-            R row{8, y, r.w - 16, 50};
-            y += 50;
+            const float mid = y + 20;
+            R row{8, y, r.w - 16, 40};
+            y += 40;
             if (row.y > box.b() || row.b() < box.y) continue;
             if (hot(row)) fill(row, T.hover, 7);
-            wstring name = A.engine.label(*w), sub = w->path.empty() ? A.engine.where(*w) : w->path;
+            wstring name = A.engine.label(*w);
             auto [a, s] = A.engine.linkOf(A.draft(), w->key);
             float right = row.r() - 8, pw = a ? 22.f : 44.f;
-            R put{right - pw, row.y + 12, pw, 26};
-            R lo{right - 44 - 9 - 46, row.y + 11, 46, 28};
-            text(name, {row.x + 8, row.y + 6, lo.x - row.x - 17, 20}, fBold, T.ink);
-            text(sub, {row.x + 8, row.y + 26, lo.x - row.x - 17, 18}, fSmall, T.ink3);
+            R put{right - pw, mid - 13, pw, 26};
+            R lo{right - 44 - 9 - 46, mid - 14, 46, 28};
+            const float tw = lo.x - row.x - 17;
+            wstring show = name;
+            if (!w->path.empty()) {  // 폴더 이름이 잘리지 않게 끝에서 두 단계, 좁으면 한 단계
+                show = A.engine.folder(*w, 2);
+                if (width(show, fBold) > tw) show = A.engine.folder(*w, 1);
+            }
+            text(show, {row.x + 8, mid - 10, tw, 20}, fBold, T.ink);
             drawLocator(*this, *w, lo);
             wstring id = to_wstring(w->key.hwnd);
             HitOpt o;
-            o.tip = name + L"\n" + sub, o.focus = false;
+            o.tip = w->path.empty() ? name : name + L"\n" + w->path, o.focus = false;
             o.down = [this, k = w->key](Pt p) { dragWindow(k, p); };
             hit(L"w" + id, row, nullptr, o);
             Fn choose = [this, k = w->key, put] {
@@ -330,7 +336,7 @@ void Editor::windowList(R r) {
                 menu(put, m);
             };
             if (a) {
-                R t{put.x, row.y + 14, 22, 22};
+                R t{put.x, mid - 11, 22, 22};
                 tag(a->letter, t);
                 hit(L"p" + id, t, choose, {L"다른 영역으로 옮기기"});
             } else button(L"p" + id, put, L"넣기", Btn::Mini, choose, true, nullptr, L"영역에 넣기");
@@ -409,15 +415,17 @@ void Editor::plan(R r) {
         names.push_back(A.engine.monInfo(A.draft(), id).name);
     }
     for (auto& n : names) sw = std::max(sw, width(n, {12.5f, 600}) + 20);
-    bool narrow = x + sw * names.size() + 320 > r.r();  // 자리가 부족하면 도구를 그림만 표시
-    float e = r.r() - 14, tools = narrow ? 3 * 32 + 8.f : 92 + 76 + 104 + 16.f, room = e - tools - 12 - x;
+    bool narrow = x + sw * names.size() + 404 > r.r();  // 자리가 부족하면 도구를 그림만 표시
+    float e = r.r() - 14, tools = narrow ? 3 * 32 + (r.w < 560 ? 32 : 76) + 12.f : 92 + 76 + 104 + 76 + 24.f, room = e - tools - 12 - x;
     seg(L"view", {x, y, std::max(60.f, std::min(room, sw * names.size() + 4)), 30}, names, cur, [vs](int i) { g_app->view = i ? vs[i - 1] : L"all"; }, true);
-    auto tool = [&](const wchar_t* id, const char* g, const wchar_t* t, float w, bool on, Fn f) {
-        if (narrow) w = 32;
+    auto tool = [&](const wchar_t* id, const char* g, const wchar_t* t, float w, bool on, Fn f, bool can = true, const wchar_t* tip = nullptr) {
+        const bool icon = narrow && (r.w < 560 || wcscmp(id, L"reset"));  // 초기화는 자리가 있으면 글자도 표시
+        if (icon) w = 32;
         e -= w;
-        button(id, {e, y, w, 30}, narrow ? L"" : t, on ? Btn::OnBrandActive : Btn::OnBrand, f, true, g, narrow ? t : L"");
+        button(id, {e, y, w, 30}, icon ? L"" : t, on ? Btn::OnBrandActive : Btn::OnBrand, f, can, g, tip ? tip : narrow ? t : L"");
         e -= narrow ? 4 : 8;
     };
+    tool(L"reset", "undoall", L"초기화", 76, false, [] { g_app->resetWindows(); }, A.hasWindows(), L"영역에 넣은 프로그램을 모두 비우기");
     tool(L"addnum", "num", L"수치로 추가", 104, false, [this] {
         App& A = *g_app;
         const Monitor* m = A.engine.mon(A.view);

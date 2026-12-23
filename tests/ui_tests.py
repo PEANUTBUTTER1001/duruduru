@@ -105,7 +105,7 @@ app = start(); fg = U.GetForegroundWindow()
 def main():
     e = View(ED)
     mons = [k for k in e.H if k.startswith('t') and k.endswith('0')]
-    check('시험 창 5개', e.has('5개')); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
+    check('시험 창 5개', e.has('5개')); check('목록에 위치 문구 없음', not e.has('왼쪽 위') and e.has('dd 다른 창'), e.T); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
     # 기본 배치, 창 넣기, 적용, 복원
     e.click(mons[0]); ar = e.ids('ar'); check('영역 2개', len(ar) == 2, ar)
     win = e.ids('w'); win = [k for k in win if k[1:].isdigit()]; hw = [int(k[1:]) for k in win]
@@ -211,6 +211,11 @@ try:
     e.drag(e.pt(k, .3), (cx - 60, cy + 200)); check('배치 계획 밖은 무시', len(e.ids('ar')) == n0)
     e.drag(e.pt(k, .3), e.pt(e.ids('ar')[-1], .5, .5)); check('영역 위에서는 그 영역에 넣기', len(e.ids('ar')) == n0 and e.has('dd 최소 크기'))
     e.drag(e.pt(k, .3), p); check('넣은 창도 새 영역으로', len(e.ids('ar')) == n0 + 1); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 넣은 프로그램만 한 번에 비우기
+    app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); a0 = {i: e.H[i][2:] for i in e.ids('ar')}; pos = vis(mh); check('초기화 전', e.has('win_tests 자리') and e.has('초기화') and 'reset' in e.H); e.shot('40-before-reset')
+    e.click('reset'); e.load(); check('초기화', {i: e.H[i][2:] for i in e.ids('ar')} == a0 and e.has('모두 비웠습니다') and not e.has('win_tests 자리') and 'reset' not in e.H and vis(mh) == pos, e.T); e.shot('41-reset')
+    e.click('s:back'); check('초기화 되돌리기', e.has('자리') and 'reset' in e.H and e.has('dd 최소 크기')); U.SetWindowPos(e.h, None, 0, 0, 940, 560, 0x16); time.sleep(.05); e.shot('42-reset-small')
+    app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 관리자 권한 창 안내에서 바로 전환. 권한 확인 창 대신 일반 실행으로 대체
     ENV.update(DD_TEST_LOCKED=str(mh), DD_TEST_VERB='no-such-verb'); app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[-1]) if not e.has('관리자 권한으로 실행 중') else None
     check('관리자 안내 버튼', e.has('관리자 권한으로 실행 중') and 'elevate' in e.H and 'grow' not in e.H, e.T); e.shot('35-elevate'); was = e.load().T

@@ -35,6 +35,16 @@ wchar_t freeLetter(const Layout& l) {
     return 0;
 }
 
+std::wstring pathTail(const std::wstring& path, int n) {
+    size_t end = path.size();
+    while (end && path[end - 1] == L'\\') --end;
+    size_t at = end;
+    for (int i = 0; i < n; ++i) {
+        if (!at || (at = path.rfind(L'\\', at - 1)) == std::wstring::npos) return path;
+    }
+    if (path.find_first_not_of(L'\\') > at) return path;  // 네트워크 경로의 첫 이름
+    return L"..." + path.substr(at + 1, end - at - 1);
+}
 std::wstring objParticle(wchar_t c) { return std::wstring(L"LMNR").find(c) != std::wstring::npos ? L"을" : L"를"; }
 
 void fitArea(Rect& r, const Rect& work) {
