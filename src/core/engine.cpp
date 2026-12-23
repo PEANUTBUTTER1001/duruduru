@@ -56,6 +56,15 @@ wstring Engine::label(const Window& w) const {
     auto i = std::find(same.begin(), same.end(), w.key.hwnd) - same.begin();
     return w.title + L" (" + std::to_wstring(i + 1) + L")";
 }
+wstring Engine::folder(const Window& w, int n) const {
+    std::vector<uint64_t> same;
+    const wstring t = pathTail(w.path, 2);
+    for (auto& o : wins)
+        if (o.here == w.here && !o.path.empty() && pathTail(o.path, 2) == t) same.push_back(o.key.hwnd);
+    std::sort(same.begin(), same.end());
+    auto i = std::find(same.begin(), same.end(), w.key.hwnd) - same.begin();
+    return pathTail(w.path, n) + (same.size() < 2 ? L"" : L" (" + std::to_wstring(i + 1) + L")");
+}
 wstring Engine::where(const Window& w) const {
     if (!w.here) return L"다른 데스크톱";
     const Monitor* m = monAt(w.shown);

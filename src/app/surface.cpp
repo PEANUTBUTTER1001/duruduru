@@ -188,7 +188,7 @@ void Surface::button(const wstring& id, R r, const wstring& label, Btn k, Fn cli
         case Btn::Primary: fill(r, on ? (h ? T.cta2 : T.cta) : T.press, rad), ink = on ? T.onCta : T.ink3; break;
         case Btn::Danger: fill(r, T.danger.alpha(h ? .88f : 1), rad), ink = T.panel; break;
         case Btn::Flat: if (h) fill(r, p ? T.press : T.hover, rad); break;
-        case Btn::OnBrand: if (h) fill(r, T.brand2, rad); ink = T.onBrand, f = fBody; break;
+        case Btn::OnBrand: if (h) fill(r, T.brand2, rad); ink = T.onBrand.alpha(on ? 1 : .35f), f = fBody; break;
         case Btn::OnBrandActive: fill(r, T.cta, rad), ink = T.onCta; break;
         case Btn::Mini: f = fSmallB; [[fallthrough]];
         default: fill(r, p ? T.press : h ? T.hover : T.panel, rad), frame(r, T.line2, 1, rad, k == Btn::Dash);

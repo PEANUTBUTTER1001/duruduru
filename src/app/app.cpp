@@ -449,6 +449,21 @@ void App::deleteArea(int id) {
     say(L"영역 " + wstring(1, c) + objParticle(c) + L" 삭제했습니다. 창은 그대로 있습니다.", false, s);
     updateKeys(false), redraw();
 }
+bool App::hasWindows() {
+    return std::any_of(draft().areas.begin(), draft().areas.end(), [&](auto& a) { return (view == L"all" || view == a.mon) && !a.slots.empty(); });
+}
+void App::resetWindows() {
+    if (!hasWindows()) return;
+    Snap s = snapOf(*this);
+    for (auto& a : draft().areas) {
+        if (view != L"all" && view != a.mon) continue;
+        for (auto& x : a.slots) engine.links.erase(x.id);
+        a.slots.clear();
+    }
+    cond = 0, fieldMsg.clear();
+    say(L"영역에 넣은 프로그램을 모두 비웠습니다. 영역과 창은 그대로 있습니다.", false, s);
+    redraw();
+}
 void App::useTemplate(const wstring& mon, int i) {
     const Monitor* m = engine.mon(mon);
     if (!m) return;

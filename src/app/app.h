@@ -97,6 +97,8 @@ public:
     int addArea(const std::wstring& mon, Rect r);  // 만들지 못하면 0
     void addWindow(const std::wstring& mon, Rect r, WinKey w);  // 창을 넣은 새 영역
     void deleteArea(int id);
+    void resetWindows();  // 보고 있는 모니터의 영역에서 넣은 프로그램을 모두 비움. 영역은 유지
+    bool hasWindows();
     void useTemplate(const std::wstring& mon, int i);
     void undoEdit(const Snap& s);
     void fitToWindows(const std::vector<int>& areas);

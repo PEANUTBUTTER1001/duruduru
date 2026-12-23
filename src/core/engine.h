@@ -111,6 +111,7 @@ public:
     const Monitor* primary() const;
     const Monitor* monAt(const Rect& r) const;
     std::wstring label(const Window& w) const;
+    std::wstring folder(const Window& w, int n) const;  // 탐색기 창의 이름으로 쓰는 경로 끝부분. 같은 이름이 있으면 번호 추가
     std::wstring where(const Window& w) const;
     std::vector<const Window*> hereWins() const;
 
