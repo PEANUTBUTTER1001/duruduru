@@ -84,22 +84,38 @@ void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R
     if (o.need) u.frame(b.in(4), T.white, 2, 3, true);
     u.pushClip(b);
     u.text(wstring(1, a.letter), {b.x + 9, b.y + 5, 24, 22}, {16, 700}, T.white);
+    size_t n = std::min<size_t>(3, ws.size());
+    const bool big = r.w > 104 && r.h > 92;
+    auto hits = [](const R& a, const R& b) { return a.x < b.r() && b.x < a.r() && a.y < b.b() && b.y < a.b(); };
+    // 작은 영역의 아이콘도 정가운데에 놓음. 영역 글자와 겹치면 하나만, 그래도 겹치면 오른쪽에 표시
+    const R letter{b.x + 9, b.y + 5, 14, 22};
+    auto mid = [&] { float w = 22 + (n - 1) * 15.f; return R{b.x + (b.w - w) / 2, b.y + (b.h - 22) / 2, w, 22}; };
+    R ic{};
+    if (!big && n && b.w >= 28 && b.h >= 24) {
+        ic = mid();
+        if (hits(ic, letter) || ic.x < b.x + 3) n = 1, ic = mid();
+        if (hits(ic, letter)) ic = r.w > 62 ? R{b.r() - 28, std::max(b.y + 4, ic.y), 22, 22} : R{};
+    }
     if (o.min.w) {  // 창이 영역보다 커지는 경우
         wstring t = L"최소 " + std::to_wstring(o.min.w) + L" × " + std::to_wstring(o.min.h);
         float w = u.width(t, {11.5f, 600}) + 14;
-        if (b.w < w + 44) t = L"!", w = 18;
+        if (b.w < w + 44 || (ic.w > 0 && hits(ic, {b.x + 30, b.y + 6, w, 18}))) t = L"!", w = 18;
         const bool side = b.w > 76;  // 좁은 영역은 글자 아래에 표시
         if (side || (b.w > 28 && b.h > 46)) {
             R p{!side ? b.x + 6 : b.w > 104 && b.h > 89 ? b.r() - w - 6 : b.x + 30, side ? b.y + 6 : b.b() - 23, w, 18};
+            if (ic.w > 0 && hits(ic, p)) p.x = b.r() - 6 - w;  // 아이콘은 가운데에 두고 표시를 옮김
             u.fill(p, T.warn, 9), u.text(t, p, {11.5f, 600}, T.warnInk, kCenter);
         }
-    } else if (o.size && r.w > 132) u.text(std::to_wstring(a.r.w) + L" × " + std::to_wstring(a.r.h), {b.x + 34, b.y + 6, b.w - 43, 18}, {11.5f, 400}, T.white.alpha(.92f), kRight);
-    size_t n = std::min<size_t>(3, ws.size());
-    if (r.w > 104 && r.h > 92) {
-        float z = std::clamp(std::min(r.w, r.h) * .24f, 26.f, 42.f), cy = b.y + 26 + (b.h - 32) / 2;
+    } else if (o.size && r.w > 132) {
+        const wstring t = std::to_wstring(a.r.w) + L" × " + std::to_wstring(a.r.h);
+        const float w = u.width(t, {11.5f, 400}) + 4;
+        if (!(ic.w > 0 && hits(ic, {b.r() - 9 - w, b.y + 6, w, 18}))) u.text(t, {b.x + 34, b.y + 6, b.w - 43, 18}, {11.5f, 400}, T.white.alpha(.92f), kRight);
+    }
+    if (big) {
+        float z = std::clamp(std::min(r.w, r.h) * .24f, 26.f, 42.f);
         if (ws.empty()) u.text(o.empty, {b.x + 8, b.y + 26, b.w - 16, b.h - 32}, fSmall, T.white, kCenter | (r.w < 190 ? kWrap : 0));
         else {
-            float tw = z + (n - 1) * (z - 9), x = b.x + (b.w - tw) / 2, y = cy - (z + 26) / 2;
+            float tw = z + (n - 1) * (z - 9), x = b.x + (b.w - tw) / 2, y = b.y + (b.h - z) / 2;
             for (size_t i = 0; i < n; ++i, x += z - 9) {
                 u.fill({x, y + 1.5f, z, z}, T.black.alpha(.22f), 9), u.fill({x, y, z, z}, T.white, 9);
                 float s = std::round(z * .6f);
@@ -108,9 +124,9 @@ void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R
             wstring t = g_app->engine.label(*ws[0]) + (ws.size() > 1 ? L" 외 " + std::to_wstring(ws.size() - 1) + L"개" : L"");
             u.text(t, {b.x + 8, y + z + 6, b.w - 16, 20}, {12.5f, 600}, T.white, kCenter);
         }
-    } else if (!ws.empty() && r.w > 62) {
-        float x = b.r() - 6 - 22 - (n - 1) * 15.f, y = std::max(b.y + 4, b.y + (b.h - 22) / 2);
-        for (size_t i = 0; i < n; ++i, x += 15) u.fill({x, y, 22, 22}, T.white, 5), drawWinIcon(u, *ws[i], {x + 4, y + 4, 14, 14});
+    } else if (ic.w > 0) {
+        float x = ic.x;
+        for (size_t i = 0; i < n; ++i, x += 15) u.fill({x, ic.y, 22, 22}, T.white, 5), drawWinIcon(u, *ws[i], {x + 4, ic.y + 4, 14, 14});
     }
     u.popClip();
 }

@@ -611,7 +611,10 @@ void Editor::canvas(R r) {
         Rect w = cv_.work(a.mon);
         return cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h});
     };
-    for (auto i = D.areas.rbegin(); i != D.areas.rend(); ++i) {
+    std::vector<const Area*> order;
+    for (auto i = D.areas.rbegin(); i != D.areas.rend(); ++i) order.push_back(&*i);
+    std::stable_partition(order.begin(), order.end(), [&](auto a) { return a->id != lift_; });
+    for (auto i : order) {
         auto& a = *i;
         if (!shows(a.mon)) continue;
         auto ws = A.engine.winsOf(a);
@@ -707,7 +710,7 @@ void Editor::downOnCanvas(Pt p) {
             if (A.sel != id) A.sel = id, A.cond = 0, A.fieldMsg.clear();
             freeze_ = true;
             startDrag([=, this, o = t->r, m = t->mon](Pt q, bool free) { moveArea(id, o, m, p, q, free); },
-                [this, id, o = t->r, m = t->mon](Pt, bool cancel) { freeze_ = false, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o, a->mon = m; });
+                [this, id, o = t->r, m = t->mon](Pt, bool cancel) { freeze_ = false, lift_ = 0, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o, a->mon = m; });
             return;
         }
     Pt v = cv_.from(p);
@@ -761,6 +764,7 @@ void Editor::moveArea(int id, Rect o, wstring mon, Pt from, Pt p, bool free) {
     if (!a) return;
     gx_.clear(), gy_.clear();
     if (std::hypot(p.x - from.x, p.y - from.y) < 3) { a->r = o, a->mon = mon; return; }
+    lift_ = id;
     A.fieldMsg.clear();
     Pt v = cv_.from(p), u = cv_.from(from);
     Rect ow = cv_.work(mon);

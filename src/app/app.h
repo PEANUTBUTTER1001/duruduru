@@ -205,7 +205,7 @@ private:
     std::optional<std::pair<std::wstring, Rect>> drawing_;
     std::wstring ghost_, sizing_;  // sizing_: 끌고 있는 칸 경계
     std::vector<std::pair<int, R>> drops_;
-    int drop_ = 0;
+    int drop_ = 0, lift_ = 0;  // lift_: 끌어 옮기는 동안 맨 앞에 그리는 영역
     bool freeze_ = false, limit_ = false;  // limit_: 창의 최소 크기까지 줄인 상태
 };
 
