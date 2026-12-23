@@ -38,9 +38,10 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\src\app\duruduru.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\duruduru"; Filename: "{app}\duruduru.exe"
+Name: "{autoprograms}\duruduru"; Filename: "{app}\duruduru.exe"; IconFilename: "{app}\duruduru.ico"; AppUserModelID: "PeanutButter1001.Duruduru"
 
 [Run]
 Filename: "{app}\duruduru.exe"; Description: "duruduru 실행"; Flags: nowait postinstall skipifsilent

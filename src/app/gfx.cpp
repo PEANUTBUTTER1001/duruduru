@@ -167,6 +167,18 @@ static Com<IWICBitmapSource> premul(IWICImagingFactory* f, IWICBitmapSource* s) 
     if (FAILED(f->CreateFormatConverter(&c)) || FAILED(c->Initialize(s, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return nullptr;
     return c;
 }
+IWICBitmapSource* Factories::logo(int pixels) {
+    if (!wic) return nullptr;
+    auto& out = icons_[L"logo:" + std::to_wstring(pixels)];
+    if (!out) {
+        auto icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, pixels, pixels, 0);
+        if (!icon) return nullptr;
+        Com<IWICBitmap> bitmap;
+        if (SUCCEEDED(wic->CreateBitmapFromHICON(icon, &bitmap))) out = premul(wic.Get(), bitmap.Get());
+        DestroyIcon(icon);
+    }
+    return out.Get();
+}
 IWICBitmapSource* Factories::appIcon(const std::wstring& path, const std::wstring& appId) {
     const std::wstring key = appId.empty() ? path : L"app:" + appId;
     if (key.empty() || !wic) return nullptr;
