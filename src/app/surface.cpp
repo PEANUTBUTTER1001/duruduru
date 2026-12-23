@@ -188,10 +188,11 @@ void Surface::button(const wstring& id, R r, const wstring& label, Btn k, Fn cli
         case Btn::Primary: fill(r, on ? (h ? T.cta2 : T.cta) : T.press, rad), ink = on ? T.onCta : T.ink3; break;
         case Btn::Danger: fill(r, T.danger.alpha(h ? .88f : 1), rad), ink = T.panel; break;
         case Btn::Flat: if (h) fill(r, p ? T.press : T.hover, rad); break;
+        case Btn::Link: if (h) fill(r, p ? T.press : T.hover, rad); ink = T.loc; break;
         case Btn::OnBrand: if (h) fill(r, T.brand2, rad); ink = T.onBrand.alpha(on ? 1 : .35f), f = fBody; break;
         case Btn::OnBrandActive: fill(r, T.cta, rad), ink = T.onCta; break;
         case Btn::Mini: f = fSmallB; [[fallthrough]];
-        default: fill(r, p ? T.press : h ? T.hover : T.panel, rad), frame(r, T.line2, 1, rad, k == Btn::Dash);
+        default: fill(r, p ? T.press : h ? T.hover : T.panel, rad), frame(r, T.line2, 1, rad);
     }
     float tw = label.empty() ? 0 : width(label, f), gw = g ? 16 + (label.empty() ? 0.f : 7.f) : 0, x = r.x + (r.w - tw - gw) / 2;
     if (g) glyph(g, x, r.y + (r.h - 16) / 2, 16, ink);
@@ -206,16 +207,14 @@ void Surface::iconBtn(const wstring& id, R r, const char* g, const wstring& tip,
     if (on) hit(id, r, std::move(click), {tip});
 }
 void Surface::seg(const wstring& id, R r, const std::vector<wstring>& names, int sel, std::function<void(int)> pick, bool brand, Font f) {
-    fill(r, brand ? T.brand3 : T.panel2, 6);
     float x = r.x + 2, w = (r.w - 4) / names.size();
     for (int i = 0; i < (int)names.size(); ++i) {
         R c{x, r.y + 2, w, r.h - 4};
         x += w;
         bool on = i == sel, h = hot(c);
-        if (on) {
-            if (!brand && !T.dark) fill({c.x, c.y + 1, c.w, c.h}, T.ink.alpha(.14f), 5);
-            fill(c, brand ? T.brand2 : T.pressed, 5);
-        } else if (h) fill(c, brand ? T.brand : T.press, 5);
+        const float in = c.w < 50 ? 3.f : 6.f;
+        if (h) fill(c, brand ? T.brand2 : T.hover, 4);
+        if (on) fill({c.x + in, c.b() - 2, c.w - 2 * in, 2}, brand ? T.cta : T.on);
         text(names[i], {c.x + 3, c.y, c.w - 6, c.h}, {f.size, on ? 600 : 400}, brand ? (on ? T.white : T.onBrand2) : on ? T.ink : T.ink2, kCenter);
         hit(id + std::to_wstring(i), c, [pick, i] { pick(i); });
     }

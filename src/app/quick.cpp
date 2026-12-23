@@ -125,7 +125,7 @@ void QuickWnd::build() {
         if (x + w > end - (shown + 1 < ls.size() ? 40 : 0)) break;
         R b{x, 9, w, 40};
         bool on = l->id == q_.layout.id;
-        fill(b, on ? T.panel2 : hot(b) ? T.hover : T.panel, 8), frame(b, on ? T.on : T.line, on ? 2.f : 1.f, 8);
+        if (on || hot(b)) fill(b, on ? T.panel2 : T.hover, 6);
         drawLayout(*this, *l, {b.x + 8, b.y + 6, 42, 27});
         text(l->name, {b.x + 60, b.y, b.w - 70, b.h}, on ? fBold : fBody, T.ink);
         hit(L"l" + to_wstring(l->id), b, [this, id = l->id] { open(id, q_.sel, prev_); });
@@ -159,14 +159,13 @@ void QuickWnd::build() {
     R box{0, 59, lw, bot - 59};
     float y0 = box.y + 8 - scroll(L"ql", box), y = y0;
     for (auto w : ws) {
-        R r{8, y, lw - 16, 53};
+        R r{0, y, lw, 54};
         y += 54;
         bool on = w->key == q_.sel;
-        if (on) fill(r, T.brand, 7);
-        else if (hot(r)) fill(r, T.hover, 7);
-        drawWinIcon(*this, *w, {r.x + 10, r.y + 16, 20, 20});
+        if (on || hot(r)) fill(r, on ? T.brand : T.hover);
+        drawWinIcon(*this, *w, {r.x + 18, r.y + 16, 20, 20});
         auto [a, s] = A.engine.quickLink(q_, w->key);
-        float e = r.r() - 8;
+        float e = r.r() - 16;
         HitOpt o;
         o.focus = false, o.tip = A.engine.label(*w) + L"\n" + (w->path.empty() ? A.engine.where(*w) : w->path);
         o.down = [this, k = w->key](Pt p0) {
@@ -195,8 +194,8 @@ void QuickWnd::build() {
             e -= 9;
         } else e -= 4;
         e -= 46, drawLocator(*this, *w, {e, r.y + 12, 46, 28}, on);
-        text(A.engine.label(*w), {r.x + 40, r.y + 7, e - r.x - 50, 20}, fBold, on ? T.white : T.ink);
-        text(w->path.empty() ? A.engine.where(*w) : w->path, {r.x + 40, r.y + 27, e - r.x - 50, 18}, fSmall, on ? T.onBrand2 : T.ink3);
+        text(A.engine.label(*w), {r.x + 48, r.y + 7, e - r.x - 58, 20}, fBold, on ? T.white : T.ink);
+        text(w->path.empty() ? A.engine.where(*w) : w->path, {r.x + 48, r.y + 27, e - r.x - 58, 18}, fSmall, on ? T.onBrand2 : T.ink3);
     }
     if (ws.empty()) text(L"열려 있는 창이 없습니다.", {10, y + 20, lw - 20, 30}, fBody, T.ink3, kCenter);
     endScroll(y - y0 + 16);

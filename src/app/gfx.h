@@ -35,7 +35,7 @@ Color mix(Color a, Color b, float t);  // t만큼 a
 
 struct Theme {
     bool dark = false;
-    Color ink, ink2, ink3, panel, panel2, hover, press, line, line2, field, brand, brand2, brand3, warn, warnInk, danger, focus, on, pressed, loc, snackBtn;
+    Color ink, ink2, ink3, panel, panel2, hover, press, line, line2, field, brand, brand2, brand3, warn, warnInk, danger, focus, on, loc, snackBtn;
     Color onBrand{0xf1f7f6}, onBrand2{0xa9c8c8}, cta{0xff8347}, cta2{0xff9763}, onCta{0x2a0f02}, white{0xffffff}, black{0x000000};
     static Theme load();  // Windows의 앱 색상 모드에 맞춤
 };

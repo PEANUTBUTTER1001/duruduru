@@ -28,7 +28,7 @@ struct Field {
     const char* glyph = nullptr;
     int max = 80;
 };
-enum class Btn { Normal, Primary, Danger, Flat, Mini, Dash, OnBrand, OnBrandActive };
+enum class Btn { Normal, Primary, Danger, Flat, Mini, Link, OnBrand, OnBrandActive };
 
 class Surface {
 public:
