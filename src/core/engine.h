@@ -41,11 +41,17 @@ struct PlaceResult {
     Rect actual;
 };
 
+struct SizeLimit {  // 창이 허용하는 크기. 0은 제한이 없거나 알 수 없음
+    int w = 0, h = 0, maxW = 0, maxH = 0;
+    unsigned dpi = 96;
+};
+
 struct Platform {
     virtual ~Platform() = default;
     virtual void scan(std::vector<Window>& wins, std::vector<Monitor>& mons) = 0;  // wins는 앞에 있는 창부터
     virtual bool snapshot(const Window& w, Before& out) = 0;
     virtual PlaceResult place(const Window& w, const Rect& visible) = 0;
+    virtual SizeLimit limits(const Window& w) = 0;
     virtual void raise(const std::vector<WinKey>& frontFirst) = 0;
     virtual Fail restore(const Before& b) = 0;
 };
@@ -54,6 +60,8 @@ struct Note {
     bool skip = false;
     std::vector<wchar_t> areas;
     std::wstring text;
+    int area = 0;  // 창이 영역보다 크게 배치된 경우의 영역과 창
+    WinKey big;
 };
 
 struct Outcome {
@@ -109,6 +117,13 @@ public:
     std::vector<const Window*> winsOf(const Area& a) const;
     std::vector<std::wstring> missing(const Layout& l) const;
     std::optional<Rect> target(const Layout& l, const Area& a) const;
+    // 창의 최소 크기
+    Rect needed(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;  // 창이 모두 들어가는 영역 크기
+    Rect filled(const Layout& l, const Area& a, const Window& w) const;  // 창이 영역 안에서 실제로 차지하는 크기
+    bool tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;
+    bool canGrow(const Layout& l, const Area& a) const;
+    struct Grown { std::vector<wchar_t> cut, over; };  // 함께 줄인 영역, 겹치게 된 영역
+    Grown grow(Layout& l, int areaId) const;
     Monitor monInfo(const Layout& l, const std::wstring& id) const;  // 연결되지 않았으면 마지막 정보
 
     std::wstring assign(Layout& l, int areaId, WinKey k, int slotId = 0);
@@ -134,6 +149,10 @@ public:
     void quickCommit(const Quick& q);  // 연결만 확정, 배치는 apply
 
 private:
+    mutable std::map<WinKey, SizeLimit> limits_;  // 창에 물었거나 배치해서 확인한 크기
+    SizeLimit limit(const Window& w, unsigned dpi) const;
+    Rect grown(const Layout& l, const Area& a) const;
+    void learn(const Window& w, const Rect& want, const Rect& got, unsigned dpi);
     void release(int areaId, WinKey k) { released[areaId].push_back(k); }
     bool isReleased(int areaId, WinKey k) const;
 };

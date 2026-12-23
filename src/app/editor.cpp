@@ -496,6 +496,7 @@ void Editor::canvas(R r) {
             if (!A.engine.linked(s.id)) { t.empty = A.programName(s.exe) + L" 자리"; break; }
         R q = place(a);
         t.hover = hot(q) && !A.draw;
+        if (A.engine.tooSmall(D, a, ws)) t.min = A.engine.needed(D, a, ws);
         drawTile(*this, a, ws, q, t);
         drops_.push_back({a.id, q});
         if (!A.draw) {
@@ -764,6 +765,23 @@ void Editor::detail(R r, float& y, Area& a) {
     if (!A.fieldMsg.empty()) {
         float h = measure(A.fieldMsg, fSmall, w - 20).height;
         fill({x, y, w, h + 14}, T.warn, 6), text(A.fieldMsg, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
+        y += h + 22;
+    }
+    if (auto in = A.engine.winsOf(a); A.engine.tooSmall(A.draft(), a, in)) {
+        Rect n = A.engine.needed(A.draft(), a, in);
+        bool can = A.engine.canGrow(A.draft(), a);
+        wstring t = (in.size() == 1 ? L"‘" + A.engine.label(*in[0]) + L"’ 창은" : wstring(L"이 영역의 창은")) + L" 더 작아지지 않아 영역보다 크게 배치됩니다. 필요한 크기는 " + size(n.w, n.h) + L" 픽셀입니다.";
+        float h = measure(t, fSmall, w - 20).height;
+        fill({x, y, w, h + 14 + (can ? 38 : 0)}, T.warn, 6), text(t, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
+        if (can) button(L"grow", {x + 10, y + h + 12, w - 20, 30}, L"영역을 창 크기에 맞추기", Btn::Normal, [id] { g_app->fitToWindows({id}); });
+        y += h + 22 + (can ? 38 : 0);
+    }
+    for (auto v : A.engine.winsOf(a)) {
+        Rect f = A.engine.filled(A.draft(), a, *v);
+        if (f == a.r) continue;
+        wstring t = L"‘" + A.engine.label(*v) + L"’ 창은 더 커지지 않아 이 영역에 " + size(f.w, f.h) + L" 픽셀로 놓입니다.";
+        float h = measure(t, fSmall, w - 20).height;
+        fill({x, y, w, h + 14}, T.warn, 6), text(t, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
         y += h + 22;
     }
     text(L"화면 비율로 맞추기", {x, y, w, 18}, fSmallB, T.ink3);
@@ -1094,7 +1112,11 @@ void Editor::dialog(R all) {
                 text(n.text, {tx, yy + 11, x + in - tx, th}, fBody, T.ink, kWrap | (th > 24 ? kTop : 0));
                 yy += th + 23;
             }
-            ft = {{L"확인", Btn::Primary, close, true}};
+            std::vector<int> big;
+            for (auto& n : A.notes)
+                if (auto a = A.area(n.area); a && A.engine.canGrow(A.draft(), *a) && std::find(big.begin(), big.end(), n.area) == big.end()) big.push_back(n.area);
+            if (!big.empty()) ft.push_back({L"영역을 창 크기에 맞추기", Btn::Normal, [big] { g_app->dlg = {}; g_app->fitToWindows(big); }, true});
+            ft.push_back({L"확인", Btn::Primary, close, true});
         }
         endScroll(yy - y0);
     }

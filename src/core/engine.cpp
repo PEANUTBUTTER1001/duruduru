@@ -17,6 +17,7 @@ static wstring size(const Rect& r) { return std::to_wstring(r.w) + L" × " + std
 void Engine::refresh() {
     os.scan(wins, mons);
     std::erase_if(links, [&](auto& p) { return !win(p.second); });
+    std::erase_if(limits_, [&](auto& p) { return !win(p.first); });
     for (auto& [_, v] : released) std::erase_if(v, [&](WinKey k) { return !win(k); });
     std::erase_if(subs, [&](auto& p) { return on(p.first) || !on(p.second); });
 }
@@ -114,6 +115,84 @@ std::optional<Rect> Engine::target(const Layout& l, const Area& a) const {
     double f = std::min({1., (double)n->work.w / o.w, (double)n->work.h / o.h});
     auto R = [f](int v) { return (int)std::lround(v * f); };
     return Rect{n->work.x + R(a.r.x), n->work.y + R(a.r.y), R(a.r.r()) - R(a.r.x), R(a.r.b()) - R(a.r.y)};
+}
+
+// ---- 창의 최소 크기 ----
+static SizeLimit scaled(SizeLimit m, unsigned dpi) {
+    auto f = [&](int v) { return m.dpi == dpi || !m.dpi ? v : (int)std::lround((double)v * dpi / m.dpi); };
+    return {f(m.w), f(m.h), f(m.maxW), f(m.maxH), dpi};
+}
+static bool hits(const Rect& a, const Rect& b) { return a.x < b.r() && b.x < a.r() && a.y < b.b() && b.y < a.b(); }
+
+SizeLimit Engine::limit(const Window& w, unsigned dpi) const {
+    auto i = limits_.find(w.key);
+    if (i == limits_.end()) {
+        if (w.state != WinState::Normal) return {};  // 최대화·최소화한 창은 테두리를 알 수 없어 배치한 뒤 확인
+        i = limits_.emplace(w.key, os.limits(w)).first;
+    }
+    return scaled(i->second, dpi);
+}
+Rect Engine::needed(const Layout& l, const Area& a, const std::vector<const Window*>& in) const {
+    Rect r = a.r;
+    const unsigned dpi = monInfo(l, a.mon).dpi;
+    for (auto w : in) {
+        SizeLimit m = limit(*w, dpi);
+        r.w = std::max(r.w, m.w), r.h = std::max(r.h, m.h);
+    }
+    return r;
+}
+Rect Engine::filled(const Layout& l, const Area& a, const Window& w) const {
+    SizeLimit m = limit(w, monInfo(l, a.mon).dpi);
+    Rect r = a.r;
+    if (m.maxW) r.w = std::min(r.w, std::max(m.maxW, m.w));
+    if (m.maxH) r.h = std::min(r.h, std::max(m.maxH, m.h));
+    return r;
+}
+bool Engine::tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const { return !(needed(l, a, in) == a.r); }
+Rect Engine::grown(const Layout& l, const Area& a) const {
+    Rect r = needed(l, a, winsOf(a));
+    if (!(r == a.r)) fitArea(r, monInfo(l, a.mon).work);
+    return r;
+}
+bool Engine::canGrow(const Layout& l, const Area& a) const {
+    Rect r = grown(l, a);
+    return r.w > a.r.w || r.h > a.r.h;
+}
+Engine::Grown Engine::grow(Layout& l, int areaId) const {
+    Grown g;
+    Area* a = l.area(areaId);
+    if (!a || !canGrow(l, *a)) return g;
+    const Rect o = a->r, n = a->r = grown(l, *a);
+    for (auto& b : l.areas) {
+        if (b.id == areaId || b.mon != a->mon || hits(b.r, o) || !hits(b.r, n)) continue;
+        // 맞닿아 있던 영역은 겹친 만큼 줄임. 그 영역의 창도 들어가지 않게 되면 그대로 둠
+        Rect best;
+        auto tryCut = [&](Rect c, bool x) {
+            Area t = b;
+            t.r = c;
+            if (x ? c.w < kMinW : c.h < kMinH) return;
+            Rect q = needed(l, t, winsOf(b));
+            if (x ? q.w > c.w : q.h > c.h) return;
+            if ((int64_t)c.w * c.h > (int64_t)best.w * best.h) best = c;
+        };
+        if (b.r.x >= o.r()) tryCut({n.r(), b.r.y, b.r.r() - n.r(), b.r.h}, true);
+        else if (b.r.r() <= o.x) tryCut({b.r.x, b.r.y, n.x - b.r.x, b.r.h}, true);
+        if (b.r.y >= o.b()) tryCut({b.r.x, n.b(), b.r.w, b.r.b() - n.b()}, false);
+        else if (b.r.b() <= o.y) tryCut({b.r.x, b.r.y, b.r.w, n.y - b.r.y}, false);
+        if (best.w) b.r = best, g.cut.push_back(b.letter);
+        else g.over.push_back(b.letter);
+    }
+    return g;
+}
+void Engine::learn(const Window& w, const Rect& want, const Rect& got, unsigned dpi) {
+    SizeLimit& m = limits_.try_emplace(w.key, os.limits(w)).first->second;
+    m = scaled(m, dpi);
+    m.w = got.w > want.w ? got.w : std::min(m.w, got.w);
+    m.h = got.h > want.h ? got.h : std::min(m.h, got.h);
+    // 글자 칸에 맞춰 조금 작아지는 창(명령 프롬프트 등)은 크기 제한으로 보지 않음
+    const int near = (int)(dpi / 2);
+    auto top = [near](int max, int want, int got) { return want - got > near ? got : max < got ? 0 : max; };
+    m.maxW = top(m.maxW, want.w, got.w), m.maxH = top(m.maxH, want.h, got.h);
 }
 
 bool Engine::isReleased(int areaId, WinKey k) const {
@@ -225,6 +304,7 @@ Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const
     }
     std::vector<Before> before;
     std::vector<WinKey> placed;
+    int bigs = 0;
     for (auto& a : l.areas) {
         auto r = target(l, a);
         if (!r) continue;
@@ -246,8 +326,17 @@ Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const
                                             : L"크기나 위치를 바꿀 수 없어 그대로 두었습니다.");
                 continue;
             }
-            if (p.actual.w != r->w || p.actual.h != r->h)
-                o.notes.push_back({false, {a.letter}, name + L"크기 제한이 있어 " + size(p.actual) + L" 크기로 배치했습니다."});
+            const Monitor* m = monAt(*r);
+            const bool big = p.actual.w > r->w || p.actual.h > r->h;
+            if (big && m) {  // 더 줄어들지 않는 창이 옆 모니터로 넘어가지 않게 화면 안쪽으로 이동
+                Rect in = p.actual;
+                in.x = std::max(m->work.x, std::min(in.x, m->work.r() - in.w)), in.y = std::max(m->work.y, std::min(in.y, m->work.b() - in.h));
+                if (!(in == p.actual))
+                    if (auto q = os.place(*w, in); q.fail == Fail::None) p = q;
+            }
+            learn(*w, *r, p.actual, m ? m->dpi : 96);
+            if (big) o.notes.push_back({false, {a.letter}, name + L"더 작아지지 않아 영역보다 큰 " + size(p.actual) + L" 크기로 배치했습니다.", a.id, w->key}), ++bigs;
+            else if (p.actual.w != r->w || p.actual.h != r->h) o.notes.push_back({false, {a.letter}, name + L"크기 제한이 있어 " + size(p.actual) + L" 크기로 배치했습니다."});
             if (b.state != WinState::Normal || !(b.rect == p.actual)) before.push_back(b);
             placed.push_back(w->key);
         }
@@ -258,6 +347,7 @@ Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const
     o.changed = !before.empty();
     for (auto& n : o.notes) o.skipped += n.skip;
     o.msg = !o.placed ? L"배치한 창이 없습니다." : o.changed ? L"창 " + std::to_wstring(o.placed) + L"개를 배치했습니다." : L"이미 이 배치대로 놓여 있습니다.";
+    if (bigs) o.msg += L" " + std::to_wstring(bigs) + L"개는 영역보다 큽니다.";
     if (o.skipped) o.msg += L" " + std::to_wstring(o.skipped) + L"건은 건너뛰었습니다.";
     refresh();
     return o;

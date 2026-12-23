@@ -48,7 +48,7 @@ def send(h, m, w=0, l=0): r = C.c_size_t(); U.SendMessageTimeoutW(h, m, w, l, 2,
 class View:
     def __init__(s, cls, h=None):
         s.h = h or wait(lambda: find(cls)); s.cls = cls
-        if not s.h: raise SystemExit(f'창 없음: {cls}')
+        if not s.h: raise RuntimeError(f'창 없음: {cls}')
         s.load()
     def load(s):
         send(s.h, 0x8000 + 200); s.H, s.T, s.E = {}, [], None
@@ -169,6 +169,17 @@ try:
     e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
     check('고르기 전 이동 없음', [vis(h) for h in hs] == old); e.click('d:b0'); time.sleep(.1); check('고른 창만 이동', sum(a != b for a, b in zip(old, [vis(h) for h in hs])) == 1); e.click('restore'); time.sleep(.1); check('선택 후 복원', [vis(h) for h in hs] == old)
     app.kill(); app.wait(); app = start(); e = View(ED); hot(1); q = View(QK); check('단축키는 빠른 배치로 선택', q.has('창을 고르세요')); q.shot('21-need'); q.key(27); check('취소 시 이동 없음', [vis(h) for h in hs] == old); app.kill(); app.wait()
+    # 영역보다 큰 창: 배치 전 안내, 맞추기, 배치 결과에서 맞추기
+    d = data(); keep = open(DATA, encoding='utf-8').read(); l = d['layouts'][0]; d['layouts'] = [l]; ws = l['areas'][0]
+    l['areas'] = [{**ws, 'letter': 'A', 'rect': [0, 0, 400, 300], 'windows': []}, {**ws, 'letter': 'B', 'rect': [400, 0, 600, 900], 'windows': []}]
+    json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); e.type('find', '최소', False); w = [k for k in e.ids('w') if k[1:].isdigit()][0]; mh = int(w[1:])
+    e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[0]); check('배치 전 안내', e.has('더 작아지지 않아') and e.has('최소 ') and 'grow' in e.H, e.T); e.shot('24-too-small')
+    hot(4); q = View(QK); check('빠른 배치 안내', q.has('최소 ') or q.has('!')); q.shot('25-quick-small'); q.key(27)
+    e.click('grow'); check('맞추기와 옆 영역', e.has('크기를 6') and e.has('옆 영역 B') and 'grow' not in e.H, e.T); e.shot('26-fitted'); e.click('s:back'); check('맞추기 되돌리기', 'grow' in e.load().H)
+    e.click('apply'); time.sleep(.1); check('배치 결과', e.has('1개는 영역보다 큽니다')); e.click('s:notes'); check('결과에서 맞추기', e.has('영역을 창 크기에 맞추기')); e.shot('27-notes'); e.click('d:b1'); check('결과에서 맞춤', 'grow' not in e.load().H and e.has('크기를 6'), e.T)
+    r1 = vis(mh); e.click('apply'); time.sleep(.1); check('맞춘 뒤 그대로 배치', vis(mh) == r1 and not e.has('영역보다')); e.click('restore'); time.sleep(.05)
+    while 'restore' in e.load().H and vis(mh) != old[hs.index(mh)]: e.click('restore'); time.sleep(.05)
+    app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 연결되지 않은 모니터의 영역
     d = data(); keep = open(DATA, encoding='utf-8').read()
     for l in d['layouts']:

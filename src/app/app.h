@@ -96,6 +96,7 @@ public:
     void deleteArea(int id);
     void useTemplate(const std::wstring& mon, int i);
     void undoEdit(const Snap& s);
+    void fitToWindows(const std::vector<int>& areas);
     void setRatioOf(int area, bool width, double f);
     void showNotes();
     void openSettings(int tab = 0);
@@ -126,6 +127,7 @@ private:
     void clearView();
     std::wstring dir_;
     bool readOnly_ = false, exiting_ = false;
+    std::set<WinKey> toldBig_;  // 영역보다 크다고 이미 알린 창
     std::set<std::wstring> failed_;
     std::map<int, std::wstring> keyIds_;  // 등록 번호 → 항목
     std::vector<std::pair<std::wstring, Hotkey>> keySig_;
@@ -149,7 +151,7 @@ struct MapView {  // 모니터 좌표를 화면 좌표로 변환
 void drawLocator(Surface& u, const Window& w, R r, bool onDark = false);
 void drawLayout(Surface& u, const Layout& l, R r);
 void drawMonitor(Surface& u, const MapView& v, const Monitor& m, bool on, bool showSize);
-struct TileOpt { bool size = false, gone = false, need = false, drop = false, hover = false; std::wstring empty; };
+struct TileOpt { Rect min; bool size = false, gone = false, need = false, drop = false, hover = false; std::wstring empty; };
 void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R r, const TileOpt& o);
 void drawWinIcon(Surface& u, const Window& w, R r);
 void drawKeys(Surface& u, Hotkey k, R r);

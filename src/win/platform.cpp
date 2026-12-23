@@ -297,6 +297,20 @@ PlaceResult WinPlatform::place(const Window& w, const Rect& want) {
     if (HWND now = GetForegroundWindow(); now != fg && now == h && IsWindow(fg)) SetForegroundWindow(fg);
     return {IsWindow(h) ? Fail::None : Fail::Gone, got};
 }
+SizeLimit WinPlatform::limits(const Window& w) {
+    HWND h = handle(w.key);
+    if (!alive(w.key) || IsHungAppWindow(h) || IsIconic(h) || IsZoomed(h)) return {};
+    MINMAXINFO mm{};
+    DWORD_PTR res = 0;
+    // 화면을 그리는 중에도 호출되므로 다른 메시지를 처리하지 않고 짧게만 대기
+    if (!SendMessageTimeoutW(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res)) return {};
+    RECT o{};
+    GetWindowRect(h, &o);
+    Rect v = visibleRect(h);  // 투명 테두리를 뺀, 눈에 보이는 크기로 환산
+    const int bw = (int)(o.right - o.left) - v.w, bh = (int)(o.bottom - o.top) - v.h;
+    auto cut = [](LONG n, int border) { return std::max(0, (int)n - border); };
+    return {cut(mm.ptMinTrackSize.x, bw), cut(mm.ptMinTrackSize.y, bh), cut(mm.ptMaxTrackSize.x, bw), cut(mm.ptMaxTrackSize.y, bh), GetDpiForWindow(h)};
+}
 void WinPlatform::raise(const std::vector<WinKey>& front) {
     if (front.empty()) return;
     auto each = [&](HWND after) {

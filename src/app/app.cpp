@@ -275,7 +275,9 @@ void App::finishApply(const Layout& l, const std::vector<MatchItem>& sure, const
     notes = o.notes, notesMsg = o.msg;
     if (gui && editor) editor->frontAfterApply();
     if (editor && editor->visible()) { say(o.msg, true); if (snack && !o.changed) snack->undo = false; }
-    if (!gui && (o.skipped || !o.placed)) {
+    bool big = false;  // 단축키로 적용할 때마다 반복하지 않도록 창마다 한 번만 알림
+    for (auto& n : notes) big |= n.big && toldBig_.insert(n.big).second;
+    if (!gui && (o.skipped || !o.placed || big)) {
         wstring body = L"영역에 창을 먼저 넣으세요.";
         if (!notes.empty()) {
             body.clear();
@@ -283,7 +285,7 @@ void App::finishApply(const Layout& l, const std::vector<MatchItem>& sure, const
             body += (body.empty() ? L"" : L": ") + notes[0].text;
             if (notes.size() > 1) body += L" 외 " + std::to_wstring(notes.size() - 1) + L"건";
         }
-        toast(o.placed ? L"창 " + std::to_wstring(o.placed) + L"개 배치, " + std::to_wstring(o.skipped) + L"건 건너뜀" : L"배치한 창이 없습니다", body, notes.empty() ? L"" : L"자세히 보기", [this] { showNotes(); });
+        toast(o.placed && !o.skipped ? L"영역보다 큰 창이 있습니다" : o.placed ? L"창 " + std::to_wstring(o.placed) + L"개 배치, " + std::to_wstring(o.skipped) + L"건 건너뜀" : L"배치한 창이 없습니다", body, notes.empty() ? L"" : L"자세히 보기", [this] { showNotes(); });
     }
     redraw();
 }
@@ -373,6 +375,27 @@ void App::useTemplate(const wstring& mon, int i) {
     say(m->name + L"에 ‘" + t.name + L"’ 배치를 넣었습니다.", false, s);
     updateKeys(false), redraw();
 }
+void App::fitToWindows(const std::vector<int>& ids) {
+    Snap s = snapOf(*this);
+    wstring done, cut, over;
+    auto add = [](wstring& t, wchar_t c) { if (t.find(c) == wstring::npos) t += (t.empty() ? L"" : L", ") + wstring(1, c); };
+    const Area* last = nullptr;
+    for (int id : ids) {
+        Area* a = area(id);
+        if (!a || !engine.canGrow(draft(), *a)) continue;
+        auto g = engine.grow(draft(), id);
+        for (wchar_t c : g.cut) add(cut, c);
+        for (wchar_t c : g.over) add(over, c);
+        add(done, a->letter), last = a, sel = id;
+    }
+    if (!last) return;
+    fieldMsg.clear();
+    wstring t = L"영역 " + done + (done.size() > 1 ? L" 크기를 창에 맞췄습니다." : L" 크기를 " + std::to_wstring(last->r.w) + L" × " + std::to_wstring(last->r.h) + L" 픽셀로 맞췄습니다.");
+    if (!cut.empty()) t += L" 옆 영역 " + cut + L" 크기는 줄였습니다.";
+    if (!over.empty()) t += L" 영역 " + over + L" 위치와 겹칩니다.";
+    say(t, false, s);
+    redraw();
+}
 void App::undoEdit(const Snap& s0) {
     Snap s = s0;
     snack.reset();
@@ -445,7 +468,11 @@ void App::updateKeys(bool warn) {
     const KeyDef* bad = nullptr;
     for (auto& k : ks) {
         if (!k.key) continue;
-        if (RegisterHotKey(ctl, n, k.key.mods | MOD_NOREPEAT, k.key.vk)) keyIds_[n++] = k.id;
+        unsigned vk = k.key.vk;
+#ifdef DD_TEST_HOOKS
+        if (vk >= 'A' && vk <= 'Z') vk += 0x80;  // 실행 중인 duruduru가 쓰는 키와 겹치지 않게 없는 키로 등록
+#endif
+        if (RegisterHotKey(ctl, n, k.key.mods | MOD_NOREPEAT, vk)) keyIds_[n++] = k.id;
         else { failed_.insert(k.id); if (!bad && (warn || !old.contains(k.id))) bad = &k; }
     }
     if (bad) toast(L"단축키를 사용할 수 없습니다", keyText(bad->key) + L" 키는 다른 프로그램이 쓰고 있습니다. ‘" + bad->label + L"’에 다른 키를 지정하세요.", L"단축키 변경", [this] { openSettings(0); });

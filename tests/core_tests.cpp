@@ -11,7 +11,15 @@ struct Fake : Platform {
     std::vector<Monitor> m;
     std::vector<WinKey> raised;
     std::map<uint64_t, Fail> fails;
-    std::map<uint64_t, std::pair<int, int>> minSize;
+    std::map<uint64_t, std::pair<int, int>> minSize, maxSize;
+    bool tells = false;  // 창이 크기 제한을 미리 알려 줌
+    SizeLimit limits(const Window& x) override {
+        auto a = minSize.find(x.key.hwnd), b = maxSize.find(x.key.hwnd);
+        SizeLimit l;
+        if (tells && a != minSize.end()) l.w = a->second.first, l.h = a->second.second;
+        if (tells && b != maxSize.end()) l.maxW = b->second.first, l.maxH = b->second.second;
+        return l;
+    }
     Fake() {
         m = {{L"lg", L"LG", {0, 0, 2560, 1440}, {0, 0, 2560, 1400}, 96, true}, {L"aoc", L"AOC", {2560, -185, 1080, 1920}, {2560, -185, 1080, 1920}, 96, false}};
         add(1, L"explorer.exe", L"보고서", {120, 90, 1000, 680}), add(2, L"explorer.exe", L"사진", {2620, 60, 900, 700});
@@ -31,6 +39,7 @@ struct Fake : Platform {
         if (auto f = fails.find(x.key.hwnd); f != fails.end()) return {f->second, {}};
         Rect n = r;
         if (auto s = minSize.find(x.key.hwnd); s != minSize.end()) n.w = std::max(n.w, s->second.first), n.h = std::max(n.h, s->second.second);
+        if (auto s = maxSize.find(x.key.hwnd); s != maxSize.end()) n.w = std::min(n.w, s->second.first), n.h = std::min(n.h, s->second.second);
         auto& t = at(x.key.hwnd);
         t.rect = t.shown = n, t.state = WinState::Normal;
         return {Fail::None, n};
@@ -118,6 +127,75 @@ static void applyRestore() {
     CHECK(v.e.history.size() == 10);  // T19
     v.os.w.erase(v.os.w.begin()), v.e.refresh();
     CHECK(!v.e.linked(v.A(L'A').slots[1].id) && v.A(L'A').r.w == 1280);  // T06 창 종료 후 영역 유지
+}
+static void sizeLimits() {
+    auto two = [](Env& v, Rect a, Rect b) {
+        v.tpl(L"lg", 0);
+        v.A(L'A').r = a, v.A(L'B').r = b;
+        v.e.assign(v.b.draft, v.A(L'A').id, K(1)), v.e.assign(v.b.draft, v.A(L'B').id, K(4));
+    };
+    auto small = [](Env& v, wchar_t c) { return v.e.tooSmall(v.b.draft, v.A(c), v.e.winsOf(v.A(c))); };
+    {  // 배치 전에 확인하고, 옆 영역을 줄여 맞춤
+        Env v;
+        v.os.tells = true, v.os.minSize[1] = {392, 502};
+        two(v, {0, 0, 300, 400}, {300, 0, 2260, 1400});
+        CHECK(small(v, L'A') && !small(v, L'B') && v.e.canGrow(v.b.draft, v.A(L'A')));
+        auto g = v.e.grow(v.b.draft, v.A(L'A').id);
+        CHECK((v.A(L'A').r == Rect{0, 0, 392, 502}) && (v.A(L'B').r == Rect{392, 0, 2168, 1400}));
+        CHECK(g.cut.size() == 1 && g.over.empty() && !small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')));
+        auto o = v.apply();
+        CHECK(o.placed == 2 && o.notes.empty());
+    }
+    {  // 오른쪽 끝 영역: 옆 모니터로 넘어가지 않고, 영역은 왼쪽으로 넓힘
+        Env v;
+        v.os.minSize[1] = {392, 502};
+        two(v, {2360, 1100, 200, 300}, {0, 0, 2360, 1400});
+        CHECK(!small(v, L'A'));  // 창이 미리 알려 주지 않음
+        auto o = v.apply();
+        CHECK((v.os.at(1).rect == Rect{2168, 898, 392, 502}));
+        CHECK(o.notes.size() == 1 && o.notes[0].big == K(1) && o.notes[0].area == v.A(L'A').id && !o.skipped && o.placed == 2);
+        CHECK(small(v, L'A'));  // 배치한 뒤에는 기억
+        v.e.grow(v.b.draft, v.A(L'A').id);
+        CHECK((v.A(L'A').r == Rect{2168, 898, 392, 502}) && (v.A(L'B').r == Rect{0, 0, 2168, 1400}));
+        CHECK(v.apply().notes.empty() && v.e.restore().placed);
+        v.os.minSize.clear(), v.A(L'A').r = {2360, 1100, 200, 300}, v.apply();
+        CHECK(!small(v, L'A'));  // 창이 작아질 수 있게 바뀌면 다시 확인한 크기 사용
+    }
+    {  // 옆 영역의 창도 들어가지 않게 되면 줄이지 않고 겹침을 알림
+        Env v;
+        v.os.tells = true, v.os.minSize[1] = {800, 300}, v.os.minSize[4] = {2000, 300};
+        two(v, {0, 0, 500, 1400}, {500, 0, 2060, 1400});
+        auto g = v.e.grow(v.b.draft, v.A(L'A').id);
+        CHECK(g.cut.empty() && g.over.size() == 1 && v.A(L'A').r.w == 800 && v.A(L'B').r.w == 2060);
+    }
+    {  // 모니터보다 큰 창, 배율이 다른 모니터, 최소화한 창
+        Env v;
+        v.os.tells = true, v.os.minSize[1] = {3000, 300}, v.os.at(4).state = WinState::Min, v.os.minSize[4] = {900, 900};
+        v.e.refresh(), two(v, {0, 0, 2560, 700}, {0, 700, 800, 700});
+        CHECK(small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')) && !small(v, L'B'));
+        v.apply();
+        CHECK(v.os.at(1).rect.x == 0 && small(v, L'B'));
+        v.os.minSize[3] = {400, 500}, v.os.m[1].dpi = 144, v.e.refresh();
+        v.tpl(L"aoc", 0);
+        Area* a = nullptr;
+        for (auto& x : v.b.draft.areas) if (x.mon == L"aoc") a = &x;
+        a->r = {0, 0, 500, 700}, v.e.assign(v.b.draft, a->id, K(3));
+        Rect n = v.e.needed(v.b.draft, *a, v.e.winsOf(*a));
+        CHECK(n.w == 600 && n.h == 750);
+    }
+    {  // 크기가 고정된 창
+        Env v;
+        v.os.tells = true, v.os.minSize[1] = v.os.maxSize[1] = {600, 400};
+        two(v, {0, 0, 1000, 300}, {1000, 0, 1560, 1400});
+        Rect f = v.e.filled(v.b.draft, v.A(L'A'), *v.e.win(K(1)));
+        CHECK(f.w == 600 && f.h == 300 && small(v, L'A'));
+        v.os.tells = false, v.os.maxSize[4] = {700, 700};
+        CHECK(v.e.filled(v.b.draft, v.A(L'B'), *v.e.win(K(4))) == v.A(L'B').r);
+        v.apply();
+        CHECK(v.e.filled(v.b.draft, v.A(L'B'), *v.e.win(K(4))).w == 700);
+        v.os.maxSize[4] = {1545, 1390}, v.apply();  // 글자 칸 때문에 조금 작아진 창은 제한으로 보지 않음
+        CHECK(v.e.filled(v.b.draft, v.A(L'B'), *v.e.win(K(4))) == v.A(L'B').r);
+    }
 }
 static void slotsRules() {
     Env v;
@@ -249,6 +327,6 @@ static void storage() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage();
     return report("core");
 }
