@@ -370,6 +370,7 @@ LRESULT CALLBACK Surface::editProc(HWND e, UINT m, WPARAM w, LPARAM l, UINT_PTR,
         SendMessageW(s->h_, WM_KEYDOWN, w, l);
         return 0;
     }
+    if (m == WM_KEYDOWN && w == VK_F1) { s->closeEdit(true), SendMessageW(s->h_, m, w, l); return 0; }
     if (m == WM_CHAR && (w == L'\r' || w == L'\t' || w == 27)) return 0;
     if (m == WM_KILLFOCUS) {
         LRESULT r = DefSubclassProc(e, m, w, l);

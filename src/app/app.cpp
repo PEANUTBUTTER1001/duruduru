@@ -131,7 +131,8 @@ void App::loadFile() {
     HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
-        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) {  // 읽지 못한 파일을 빈 내용으로 덮어쓰지 않음
+        firstRun_ = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        if (!firstRun_) {  // 읽지 못한 파일을 빈 내용으로 덮어쓰지 않음
             readOnly_ = true;
             toast(L"저장한 레이아웃을 열지 못했습니다", L"다른 프로그램이 파일을 쓰고 있는지 확인한 뒤 duruduru를 다시 실행하세요. 그때까지 새로 저장하지 않습니다.");
         }
@@ -242,6 +243,7 @@ void App::showEditor() {
     refresh();
     editor->show();
     SetTimer(ctl, 1, 1000, nullptr);  // 표시 중에만 창 목록 갱신
+    if (firstRun_) firstRun_ = false, persist(), openHelp();  // 설정 파일을 남겨 다음 실행부터는 자동으로 열지 않음
 }
 void App::hideEditor() {
     if (!editor) return;
@@ -556,6 +558,7 @@ void App::setRatioOf(int id, bool width, double f) {
     redraw();
 }
 void App::showNotes() { showEditor(), dlg = {}, dlg.type = Dialog::Notes, dlg.title = L"배치 결과", redraw(); }
+void App::openHelp(int tab) { showEditor(), dlg = {}, dlg.type = Dialog::Help, dlg.title = L"도움말", dlg.tab = tab, redraw(); }
 void App::openSettings(int tab) { showEditor(), dlg = {}, dlg.type = Dialog::Settings, dlg.title = L"설정", dlg.tab = tab, redraw(); }
 void App::toggleQuick() {
     if (quick && quick->visible()) quick->close(true);
@@ -702,6 +705,7 @@ void App::trayMenu(POINT p) {
     MenuItem r{L"직전 배치 복원", "undo", [this] { restore(false); }};
     r.off = engine.history.empty();
     v.push_back(r);
+    v.push_back({L"도움말", "help", [this] { openHelp(); }});
     v.push_back({L"종료", "exit", [this] { quit(); }});
     MenuWnd::open(ctl, {p.x, p.y, p.x, p.y}, std::move(v), 0);
 }
@@ -772,7 +776,7 @@ LRESULT App::control(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (i == keyIds_.end()) return 0;
             bool open = i->second == L"c:2", q = i->second == L"c:3";
             if (dlg.type != Dialog::None && editor && editor->visible() && !open) {
-                if (dlg.type != Dialog::Settings && dlg.type != Dialog::Notes) return showEditor(), 0;  // 답이 필요한 대화 상자를 먼저 표시
+                if (dlg.type != Dialog::Settings && dlg.type != Dialog::Notes && dlg.type != Dialog::Help) return showEditor(), 0;  // 답이 필요한 대화 상자를 먼저 표시
                 editor->closeEdit(true), dlg = {}, redraw();
             }
             if (quick && quick->visible() && !q) quick->close(true);

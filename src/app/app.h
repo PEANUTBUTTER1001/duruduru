@@ -20,7 +20,7 @@ struct Snack {
     std::optional<Snap> back;
 };
 struct Dialog {
-    enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes } type = None;
+    enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes, Help } type = None;
     std::wstring title, body, value, err, hint;
     struct B { std::wstring text; Btn kind; Fn run; };
     std::vector<B> btns;
@@ -44,6 +44,8 @@ struct KeyDef {
     Fn run;
     bool failed = false;
 };
+
+struct NavTab { const char* glyph; const wchar_t* text; };  // 설정과 도움말의 왼쪽 목록
 
 class Editor;
 class QuickWnd;
@@ -111,6 +113,7 @@ public:
     void fitToWindows(const std::vector<int>& areas);
     void setRatioOf(int area, bool width, double f);
     void showNotes();
+    void openHelp(int tab = 0);
     void openSettings(int tab = 0);
     void toggleQuick();
     void openQuick(int layout = 0);
@@ -138,7 +141,7 @@ private:
     void trayMenu(POINT p);
     void clearView();
     std::wstring dir_;
-    bool readOnly_ = false, exiting_ = false, elevating_ = false;
+    bool readOnly_ = false, exiting_ = false, elevating_ = false, firstRun_ = false;
     std::set<WinKey> toldBig_;  // 영역보다 크다고 이미 알린 창
     std::set<std::wstring> failed_;
     std::map<int, std::wstring> keyIds_;  // 등록 번호 → 항목
@@ -198,6 +201,8 @@ private:
     float sizeBar(const Area& a, R r, bool draw);  // 창이 영역보다 큰 경우의 안내. 높이 반환
     void dialog(R all);
     void settings(R d);
+    void help(R d);
+    void sideTabs(R d, const std::vector<NavTab>& tabs);
     float keyRow(const KeyDef& k, float x, float y, float w);
     float keyBox(const std::wstring& id, Hotkey k, R r);
     float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter);
