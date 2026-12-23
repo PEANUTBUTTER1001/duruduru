@@ -175,6 +175,7 @@ private:
     void areaPanel(R r);
     void detail(R r, float& y, Area& a);
     void snackBar(R body, bool tpls);
+    float sizeBar(const Area& a, R r, bool draw);  // 창이 영역보다 큰 경우의 안내. 높이 반환
     void dialog(R all);
     void settings(R d);
     float keyRow(const KeyDef& k, float x, float y, float w);
@@ -195,7 +196,7 @@ private:
     std::wstring ghost_;
     std::vector<std::pair<int, R>> drops_;
     int drop_ = 0;
-    bool freeze_ = false;
+    bool freeze_ = false, limit_ = false;  // limit_: 창의 최소 크기까지 줄인 상태
 };
 
 class QuickWnd : public Surface {

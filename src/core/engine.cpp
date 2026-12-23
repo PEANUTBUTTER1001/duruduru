@@ -148,6 +148,12 @@ Rect Engine::filled(const Layout& l, const Area& a, const Window& w) const {
     if (m.maxH) r.h = std::min(r.h, std::max(m.maxH, m.h));
     return r;
 }
+Rect Engine::least(const Layout& l, const Area& a) const {
+    Area t = a;
+    t.r = {0, 0, kMinW, kMinH};
+    Rect r = needed(l, t, winsOf(a)), w = monInfo(l, a.mon).work;
+    return {0, 0, std::min(r.w, w.w), std::min(r.h, w.h)};
+}
 bool Engine::tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const { return !(needed(l, a, in) == a.r); }
 Rect Engine::grown(const Layout& l, const Area& a) const {
     Rect r = needed(l, a, winsOf(a));

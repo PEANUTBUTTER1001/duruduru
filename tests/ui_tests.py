@@ -177,6 +177,10 @@ try:
     hot(4); q = View(QK); check('빠른 배치 안내', q.has('최소 ') or q.has('!')); q.shot('25-quick-small'); q.key(27)
     e.click('grow'); check('맞추기와 옆 영역', e.has('크기를 6') and e.has('옆 영역 B') and 'grow' not in e.H, e.T); e.shot('26-fitted'); e.click('s:back'); check('맞추기 되돌리기', 'grow' in e.load().H)
     e.click('apply'); time.sleep(.1); check('배치 결과', e.has('1개는 영역보다 큽니다')); e.click('s:notes'); check('결과에서 맞추기', e.has('영역을 창 크기에 맞추기')); e.shot('27-notes'); e.click('d:b1'); check('결과에서 맞춤', 'grow' not in e.load().H and e.has('크기를 6'), e.T)
+    # 창의 최소 크기보다 작게 줄이지 못함: 끌기, 수치, 비율
+    a = e.ids('ar')[-1]; r = e.load().H[a]; p = e.pt('h10'); e.drag(p, (p[0] - 60, p[1] - 40), drop=False); check('끌어서 줄이기 막음', e.load().H[a] == r and e.has('더 줄일 수 없습니다'), e.H[a]); e.shot('28-limit'); e.mouse(0x202, (p[0] - 60, p[1] - 40)); check('놓으면 안내 사라짐', not e.has('더 줄일 수 없습니다'))
+    e.drag(p, (p[0] + 40, p[1] + 30)); check('늘리기는 가능', e.load().H[a][2] > r[2] + 20); p = e.pt('h10'); e.drag(p, (p[0] - 90, p[1] - 90)); check('최소 크기까지만 줄어듦', e.load().H[a][2:] == r[2:], (r, e.H[a]))
+    e.type('f2', '300'); check('수치 입력 막음', e.has('픽셀보다 작아지지 않아') and '686' in e.T, e.T); e.click('rh0'); check('비율 버튼 막음', '493' in e.load().T, e.T); e.shot('29-field-limit')
     r1 = vis(mh); e.click('apply'); time.sleep(.1); check('맞춘 뒤 그대로 배치', vis(mh) == r1 and not e.has('영역보다')); e.click('restore'); time.sleep(.05)
     while 'restore' in e.load().H and vis(mh) != old[hs.index(mh)]: e.click('restore'); time.sleep(.05)
     app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)

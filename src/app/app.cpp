@@ -406,8 +406,11 @@ void App::undoEdit(const Snap& s0) {
 void App::setRatioOf(int id, bool width, double f) {
     Area* a = area(id);
     if (!a) return;
-    setRatio(a->r, workOf(a->mon), width, f);
+    const Rect w = workOf(a->mon), lo = engine.least(draft(), *a);
+    const int full = width ? w.w : w.h, min = width ? lo.w : lo.h;
     fieldMsg.clear();
+    if (min > (width ? kMinW : kMinH) && ratioPx(w, width, f) < min) f = (double)min / full, fieldMsg = L"이 영역의 창은 " + std::to_wstring(min) + L" 픽셀보다 작아지지 않아 그 크기로 맞췄습니다.";
+    setRatio(a->r, w, width, f);
     say(L"영역 " + wstring(1, a->letter) + L" 크기를 " + std::to_wstring(a->r.w) + L" × " + std::to_wstring(a->r.h) + L" 픽셀로 맞췄습니다.");
     redraw();
 }

@@ -140,6 +140,7 @@ static void sizeLimits() {
         v.os.tells = true, v.os.minSize[1] = {392, 502};
         two(v, {0, 0, 300, 400}, {300, 0, 2260, 1400});
         CHECK(small(v, L'A') && !small(v, L'B') && v.e.canGrow(v.b.draft, v.A(L'A')));
+        CHECK((v.e.least(v.b.draft, v.A(L'A')) == Rect{0, 0, 392, 502}) && (v.e.least(v.b.draft, v.A(L'B')) == Rect{0, 0, kMinW, kMinH}));
         auto g = v.e.grow(v.b.draft, v.A(L'A').id);
         CHECK((v.A(L'A').r == Rect{0, 0, 392, 502}) && (v.A(L'B').r == Rect{392, 0, 2168, 1400}));
         CHECK(g.cut.size() == 1 && g.over.empty() && !small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')));
@@ -173,6 +174,7 @@ static void sizeLimits() {
         v.os.tells = true, v.os.minSize[1] = {3000, 300}, v.os.at(4).state = WinState::Min, v.os.minSize[4] = {900, 900};
         v.e.refresh(), two(v, {0, 0, 2560, 700}, {0, 700, 800, 700});
         CHECK(small(v, L'A') && !v.e.canGrow(v.b.draft, v.A(L'A')) && !small(v, L'B'));
+        CHECK(v.e.least(v.b.draft, v.A(L'A')).w == 2560);  // 모니터보다 큰 창은 모니터 크기까지
         v.apply();
         CHECK(v.os.at(1).rect.x == 0 && small(v, L'B'));
         v.os.minSize[3] = {400, 500}, v.os.m[1].dpi = 144, v.e.refresh();

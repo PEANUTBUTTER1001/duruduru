@@ -120,6 +120,7 @@ public:
     // 창의 최소 크기
     Rect needed(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;  // 창이 모두 들어가는 영역 크기
     Rect filled(const Layout& l, const Area& a, const Window& w) const;  // 창이 영역 안에서 실제로 차지하는 크기
+    Rect least(const Layout& l, const Area& a) const;  // 줄일 수 있는 가장 작은 영역 크기
     bool tooSmall(const Layout& l, const Area& a, const std::vector<const Window*>& in) const;
     bool canGrow(const Layout& l, const Area& a) const;
     struct Grown { std::vector<wchar_t> cut, over; };  // 함께 줄인 영역, 겹치게 된 영역
