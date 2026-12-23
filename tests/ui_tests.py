@@ -83,6 +83,9 @@ class View:
         i = BI(40, w, -h, 1, 32); buf = C.create_string_buffer(w * h * 4); G.GetDIBits(m, b, 0, h, buf, C.byref(i), 0)
         Image.frombuffer('RGB', (w, h), buf, 'raw', 'BGRX', 0, 1).save(os.path.join(OUT, name + '.png'))
         G.DeleteObject(b); G.DeleteDC(m); U.ReleaseDC(s.h, W.HDC(d))
+def wheel(v, d, x=1000, y=300):
+    # 화면 오른쪽 칸을 스크롤. d가 음수면 아래로
+    r = W.RECT(); U.GetWindowRect(W.HWND(v.h), C.byref(r)); [send(v.h, 0x20A, (d & 0xffff) << 16, (r.top + y) << 16 | (r.left + x) & 0xffff) for _ in range(5)]; v.load()
 def hot(k): send(find(CT, False), 0x312, k); time.sleep(.05)
 def menu(i):
     m = View(MN); it = [k for k in m.H if k.startswith('i')]
@@ -119,7 +122,7 @@ def main():
     e.click('p' + win[1][1:]); menu(1)
     before = [vis(h) for h in hw]; e.shot('02-assigned'); e.click('apply'); time.sleep(.1)
     after = [vis(h) for h in hw]; check('창 2개 이동', sum(a != b for a, b in zip(before, after)) == 2, (before, after)); check('결과 알림', e.has('창 2개를 배치했습니다'))
-    e.shot('03-applied'); e.click('s:undo'); time.sleep(.1); check('되돌리기', [vis(h) for h in hw] == before)
+    e.shot('03-applied'); b = e.load().H; check('복원과 적용 나란히', b['restore'][1] == b['apply'][1] and b['restore'][0] + b['restore'][2] <= b['apply'][0] and b['restore'][0] > b['zr'][0]); e.click('s:undo'); time.sleep(.1); check('되돌리기', [vis(h) for h in hw] == before)
     e.click('apply')
     # 저장과 형식
     check('저장 전 레이아웃 없음', data()['layouts'] == []); e.click('save'); check('저장됨 표시', e.has('저장됨')); d = data()
@@ -166,6 +169,10 @@ def main():
     # 작은 크기
     U.SetWindowPos(e.h, 0, 0, 0, 940, 560, 0x16); time.sleep(.1); e.shot('18-small'); e.load(); cap = e.H['help']; check('작은 창 버튼 겹침 없음', cap[0] > e.H['layouts'][0] + e.H['layouts'][2])
     e.click('help'); e.shot('70-help-small'); e.key(27)
+    # 복원과 적용은 오른쪽 칸 맨 아래에 고정되고, 목록을 스크롤해도 움직이지 않음
+    foot = lambda: e.load().H['apply']; f0 = foot(); zx = e.H['zr'][0]; ch = e.H['canvas']; r = W.RECT(); U.GetWindowRect(W.HWND(e.h), C.byref(r)); o0 = e.H['amon']
+    check('오른쪽 칸 맨 아래', f0[0] > zx and f0[1] > 450 and not e.has('설정'), f0)
+    [send(e.h, 0x20A, (0x10000 - 1200) << 16, (r.top + 300) << 16 | (r.left + 800) & 0xffff) for _ in range(5)]; check('스크롤해도 고정', foot() == f0 and e.H.get('amon', (0, -999))[1] < o0[1], (foot(), f0)); check('목록과 겹침 없음', all(e.H[k][1] + e.H[k][3] <= f0[1] for k in e.H if e.H[k][0] > zx + 10 and k not in ('restore', 'apply', 'zr') and e.H[k][1] > 60), {k: v for k, v in e.H.items() if v[0] > zx}); e.shot('76-foot-small'); [send(e.h, 0x20A, 1200 << 16, (r.top + 300) << 16 | (r.left + 800) & 0xffff) for _ in range(5)]
     U.SetWindowPos(e.h, 0, 0, 0, 1280, 780, 0x16)
     # 닫기, 중복 실행, 재시작
     mem = lambda: int(subprocess.run(['powershell', '-NoProfile', '-c', f'(Get-Process -Id {app.pid}).PrivateMemorySize64'], capture_output=True, text=True).stdout)
@@ -189,7 +196,7 @@ try:
     app = start(); e = View(ED); right = lambda p: (e.mouse(0x204, p, 2), e.mouse(0x205, p), time.sleep(.05))
     k = len(e.ids('sel')); w = [x for x in e.ids('w') if x[1:].isdigit()][0]; a = e.ids('ar')[-1]; e.drag(e.pt(w, .3), e.pt(a, .5, .3)); right(e.pt(a, .5, .3)); m = View(MN); check('우클릭 메뉴', m.has('영역 비우기') and m.has('영역 삭제'), m.T); m.shot('30-right-menu'); e.shot('30-right')
     menu(0); check('우클릭 비우기', e.has('비어 있음') and not e.has('다른 창, ') and len(e.ids('sel')) == k and any(x.startswith('p' + w[1:]) for x in e.H) and sum(t == '넣기' for t in e.T) == 5, e.T); right(e.pt(a, .5, .3)); menu(0); check('우클릭 삭제', len(e.ids('sel')) == k - 1 and a not in e.load().H, (k, a, e.ids('sel'), e.ids('ar'))); e.click('s:back'); check('삭제 되돌리기', len(e.ids('sel')) == k)
-    i = [x for x in e.load().H if x.startswith('ka:')]; check('영역 단축키 칸', len(i) == 1, i); e.click(i[0]); check('영역 단축키 대기', e.has('새 단축키를 누르세요')); right(e.pt(a, .5, .3)); check('우클릭하면 입력 대기 종료', not e.has('새 단축키를 누르세요')); View(MN).key(27)
+    i = [x for x in e.load().H if x.startswith('ka:')]; check('영역 단축키 칸', len(i) == 1, i); n1 = len(e.ids('sel')); f = e.H['apply']; e.mouse(0x201, (f[0] - 4, f[1] + 18), 1); e.mouse(0x202, (f[0] - 4, f[1] + 18)); check('가려진 칸은 반응 없음', not e.has('새 단축키를 누르세요') and len(e.ids('sel')) == n1); wheel(e, -1200); e.click(i[0]); check('영역 단축키 대기', e.has('새 단축키를 누르세요')); right(e.pt(a, .5, .3)); check('우클릭하면 입력 대기 종료', not e.has('새 단축키를 누르세요')); View(MN).key(27)
     r = e.load().H['canvas']; right((r[0] + 5, r[1] + 5)); check('빈 곳은 메뉴 없음', not find(MN)); p = e.pt(e.ids('ar')[0]); e.click('settings'); right(p); check('대화 상자 중 메뉴 없음', not find(MN)); app.kill(); app.wait()
     # 칸 경계를 끌어 너비 조절, 최소 너비, 다시 실행해도 유지
     app = start(); e = View(ED); W3 = lambda: (e.load().H['zl'][0] + 2, e.H['canvas'][2], 1264 - e.H['zr'][0] - 6); pull = lambda i, d: (lambda p: e.drag(p, (p[0] + d, p[1])))(e.pt(i, .5, .7))
