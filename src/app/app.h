@@ -100,6 +100,8 @@ public:
     void save();
     void guard(Fn next);
     void loadPreset(int id);
+    bool asking() const;  // 답이 필요한 대화 상자가 열려 있음
+    bool answerFirst();   // 답이 필요한 대화 상자를 먼저 표시하면 true. 안내용 대화 상자는 닫음
     void newLayout();
     void assign(int area, WinKey w, int slot = 0);
     void assignActive(int area);
