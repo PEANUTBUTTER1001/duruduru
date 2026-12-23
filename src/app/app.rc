@@ -1,9 +1,12 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "version.h"
 1 ICON "duruduru.ico"
+101 RCDATA "licenses/msvc-stl.txt"
+102 RCDATA "licenses/inno-setup.txt"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION DD_VERSION_NUM
+PRODUCTVERSION DD_VERSION_NUM
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN
@@ -13,8 +16,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "duruduru"
       VALUE "ProductName", "duruduru"
-      VALUE "FileVersion", "0.1.0"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "FileVersion", DD_VERSION
+      VALUE "ProductVersion", DD_VERSION
       VALUE "OriginalFilename", "duruduru.exe"
     END
   END

@@ -147,7 +147,10 @@ def main():
     c = find(CT, False); e.click('kc:0'); check('입력 대기', e.has('새 단축키를 누르세요')); send(c, 0x8002, 4, ord('K')); check('조합 안내', e.has('Ctrl 또는 Alt')); send(c, 0x8002, 7, ord('W')); check('중복 안내', e.has('에서 쓰고 있습니다')); e.shot('13-capture')
     send(c, 0x8002, 7, 0x87); check('단축키 저장', data()['settings']['hotkeys']['apply'] == {'mods': 7, 'vk': 0x87})
     held = [i for i in range(9) if U.RegisterHotKey(None, 700, 7, 0x86)][:1]; e.click('kc:1'); send(c, 0x8002, 7, 0x86); check('다른 프로그램 충돌', not held or e.has('다른 프로그램이 쓰고 있습니다')); U.UnregisterHotKey(None, 700); e.key(27)
-    e.click('d:t2'); e.type('d:hist', '99'); check('횟수 범위', data()['settings']['history'] == 50); e.shot('14-general'); e.click('d:done')
+    e.click('d:t2'); e.type('d:hist', '99'); check('횟수 범위', data()['settings']['history'] == 50); e.shot('14-general')
+    e.click('d:t4'); v = open(os.path.join(os.path.dirname(__file__), '../src/app/version.h'), encoding='utf-8').read().split('DD_VERSION "')[1].split('"')[0]; check('버전 표시', e.has('버전 ' + v) and e.has('오픈소스 라이선스')); b = e.H; check('맨 아래 항목', b['d:t4'][1] == max(b[k][1] for k in b if k.startswith('d:t'))); e.shot('71-about')
+    for i, t in ((1, 'Copyright (c) Microsoft'), (2, 'Inno Setup License')): e.click(f'd:lic{i}'); check(f'라이선스 전문 {i}', e.has(t) and 'd:licback' in e.H); e.shot(f'{71 + i}-license-{i}'); r = W.RECT(); U.GetWindowRect(W.HWND(e.h), C.byref(r)); y0 = e.H['d:licback'][1]; [send(e.h, 0x20A, (0x10000 - 1200) << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; check(f'전문 스크롤 {i}', e.load().H.get('d:licback', (0, -9999))[1] < y0); e.shot(f'{73 + i}-license-end-{i}'); [send(e.h, 0x20A, 1200 << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; e.click('d:licback'); check('목록으로', 'd:lic2' in e.load().H)
+    e.click('d:lic1'); e.click('d:t2'); e.click('d:t4'); check('다시 열면 목록', 'd:lic1' in e.load().H); e.click('d:done')
     e.type('find', '최소', False); check('창 찾기', e.has('1개')); e.type('find', '', False); check('찾기 해제', e.has('5개'))
     # 빠른 배치: 등록 번호는 1 적용, 2 복원, 3 열기, 4 빠른 배치
     hot(4); q = View(QK); check('빠른 배치', q.has('창 고르기')); q.shot('15-quick'); q.key(40); q.key(40); q.key(ord('B')); check('글자로 넣기', any('개 배치' in t for t in q.load().T)); q.shot('16-quick-put')
