@@ -74,6 +74,7 @@ public:
     void hideEditor();
     void closeEditor();
     void quit();
+    bool canEndSession(LPARAM why);  // Windows 종료·로그오프를 허용하면 true. 저장하지 않은 변경이 있으면 먼저 확인
     void refresh();
     void redraw();
     LRESULT control(HWND h, UINT m, WPARAM w, LPARAM l);
