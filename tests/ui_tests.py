@@ -98,7 +98,7 @@ class Other:
     def kill(s): s.k.TerminateProcess(s.p, 0)
     def wait(s): s.k.WaitForSingleObject(s.p, 5000)
 
-kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '55'])
+kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '75'])
 time.sleep(.6)
 ENV = {**os.environ, 'DD_TEST_DIR': DIR, 'DD_TEST_PID': str(kid.pid), 'DD_THEME': THEME}
 app = start(); fg = U.GetForegroundWindow()
@@ -211,6 +211,23 @@ try:
     e.drag(e.pt(k, .3), (cx - 60, cy + 200)); check('배치 계획 밖은 무시', len(e.ids('ar')) == n0)
     e.drag(e.pt(k, .3), e.pt(e.ids('ar')[-1], .5, .5)); check('영역 위에서는 그 영역에 넣기', len(e.ids('ar')) == n0 and e.has('dd 최소 크기'))
     e.drag(e.pt(k, .3), p); check('넣은 창도 새 영역으로', len(e.ids('ar')) == n0 + 1); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 끄는 영역은 맨 앞에 표시하고, 놓으면 원래 앞뒤 순서 유지
+    app = start(); e = View(ED); o0 = e.ids('ar'); back = o0[0]; bx, by, bw, bh = e.H[back]; f = next(i for i in o0[1:] if e.H[i][0] < bx + bw and bx < e.H[i][0] + e.H[i][2]); fx, fy, fw, fh = e.H[f]
+    p = next((x, y) for y in range(by + bh - 14, by, -6) for x in range(bx + bw - 14, bx, -6) if not (fx - 9 < x < fx + fw + 9 and fy - 9 < y < fy + fh + 9)); to = (p[0] - 60, p[1] - 20)
+    e.drag(p, to, drop=False); check('끄는 영역이 맨 앞', e.ids('ar')[-1] == back and sorted(e.ids('ar')) == sorted(o0), (o0, e.ids('ar'))); e.shot('43-drag-top'); e.mouse(0x202, to); check('놓으면 원래 순서', e.ids('ar') == o0 and e.H[back][0] < bx, (o0, e.ids('ar')))
+    app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 앱 아이콘은 영역 크기와 관계없이 정가운데. 흰 바탕의 좌우·위아래 여백을 비교
+    d = json.loads(keep); l = d['layouts'][d['current']]; ws = {**l['areas'][0]};
+    for k, (aw, ah) in enumerate(((640, 720), (1000, 900), (2000, 1200), (686, 400))):
+        l['areas'] = [{**ws, 'letter': 'A', 'rect': [100, 100, aw, ah], 'windows': []}]; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); e.click('p' + w[1:]); menu(0); e.shot(f'44-icon-{k}')
+        q = e.load().H[e.ids('ar')[0]]; im = Image.open(os.path.join(OUT, f'44-icon-{k}.png')); rc, pt = W.RECT(), W.POINT(); U.GetWindowRect(e.h, C.byref(rc)); U.ClientToScreen(e.h, C.byref(pt)); ox, oy = pt.x - rc.left + q[0], pt.y - rc.top + q[1]
+        col = im.getpixel((ox + q[2] // 2, oy + q[3] - 12)); cx, cy = ox + q[2] // 2, oy + q[3] // 2
+        def run(dx, dy, x=cx, y=cy):  # 가운데에서 바깥으로 가며 영역 색이 나올 때까지의 거리
+            for s in range(1, 60):
+                if sum(abs(a - b) for a, b in zip(im.getpixel((x + dx * s, y + dy * s)), col)) < 40: return s
+            return 99
+        r4 = [run(-1, 0), run(1, 0), run(0, -1), run(0, 1)]; check(f'아이콘 정가운데 {aw}×{ah}', abs(r4[0] - r4[1]) <= 2 and abs(r4[2] - r4[3]) <= 4 and 9 < r4[0] < 30, r4); app.kill(); app.wait()
+    open(DATA, 'w', encoding='utf-8').write(keep)
     # 넣은 프로그램만 한 번에 비우기
     app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); a0 = {i: e.H[i][2:] for i in e.ids('ar')}; pos = vis(mh); check('초기화 전', e.has('win_tests 자리') and e.has('초기화') and 'reset' in e.H); e.shot('40-before-reset')
     e.click('reset'); e.load(); check('초기화', {i: e.H[i][2:] for i in e.ids('ar')} == a0 and e.has('모두 비웠습니다') and not e.has('win_tests 자리') and 'reset' not in e.H and vis(mh) == pos, e.T); e.shot('41-reset')
