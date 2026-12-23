@@ -110,6 +110,7 @@ std::string serialize(const Settings& s, const Book& b) {
     for (int i = 0; i < kCmdCount; ++i) keys.set(names[i], key(s.keys[i]));
     set.set("hotkeys", keys);
     set.set("closeExits", s.closeExits), set.set("history", s.hist), set.set("trayTold", s.trayTold);
+    set.set("listWidth", s.listW), set.set("areaWidth", s.areaW);
     int cur = -1;
     for (auto& l : b.presets) {
         if (l.id == b.draft.id) cur = (int)ls.a.size();
@@ -153,6 +154,7 @@ LoadResult deserialize(const std::string& text, Settings& s, Book& b) {
     for (int i = 0; i < kCmdCount; ++i)
         if (keys[names[i]].type == Json::Obj) ns.keys[i] = key(keys[names[i]]);
     ns.closeExits = set["closeExits"].boolean(), ns.hist = std::clamp(set["history"].num(10), 1, 50), ns.trayTold = set["trayTold"].boolean();
+    ns.listW = std::clamp(set["listWidth"].num(ns.listW), 100, 2000), ns.areaW = std::clamp(set["areaWidth"].num(ns.areaW), 100, 2000);
     Book nb;
     for (auto& jl : j["layouts"].a) {
         Layout l;

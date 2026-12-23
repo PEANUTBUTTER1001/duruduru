@@ -169,6 +169,18 @@ try:
     e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
     check('고르기 전 이동 없음', [vis(h) for h in hs] == old); e.click('d:b0'); time.sleep(.1); check('고른 창만 이동', sum(a != b for a, b in zip(old, [vis(h) for h in hs])) == 1); e.click('restore'); time.sleep(.1); check('선택 후 복원', [vis(h) for h in hs] == old)
     app.kill(); app.wait(); app = start(); e = View(ED); hot(1); q = View(QK); check('단축키는 빠른 배치로 선택', q.has('창을 고르세요')); q.shot('21-need'); q.key(27); check('취소 시 이동 없음', [vis(h) for h in hs] == old); app.kill(); app.wait()
+    # 배치 계획에서 우클릭: 영역 비우기, 영역 삭제
+    app = start(); e = View(ED); right = lambda p: (e.mouse(0x204, p, 2), e.mouse(0x205, p), time.sleep(.05))
+    k = len(e.ids('sel')); w = [x for x in e.ids('w') if x[1:].isdigit()][0]; a = e.ids('ar')[-1]; e.drag(e.pt(w, .3), e.pt(a, .5, .3)); right(e.pt(a, .5, .3)); m = View(MN); check('우클릭 메뉴', m.has('영역 비우기') and m.has('영역 삭제'), m.T); m.shot('30-right-menu'); e.shot('30-right')
+    menu(0); check('우클릭 비우기', e.has('비어 있음') and not e.has('다른 창, ') and len(e.ids('sel')) == k and any(x.startswith('p' + w[1:]) for x in e.H) and sum(t == '넣기' for t in e.T) == 5, e.T); right(e.pt(a, .5, .3)); menu(0); check('우클릭 삭제', len(e.ids('sel')) == k - 1 and a not in e.load().H, (k, a, e.ids('sel'), e.ids('ar'))); e.click('s:back'); check('삭제 되돌리기', len(e.ids('sel')) == k)
+    i = [x for x in e.load().H if x.startswith('ka:')]; check('영역 단축키 칸', len(i) == 1, i); e.click(i[0]); check('영역 단축키 대기', e.has('새 단축키를 누르세요')); right(e.pt(a, .5, .3)); check('우클릭하면 입력 대기 종료', not e.has('새 단축키를 누르세요')); View(MN).key(27)
+    r = e.load().H['canvas']; right((r[0] + 5, r[1] + 5)); check('빈 곳은 메뉴 없음', not find(MN)); p = e.pt(e.ids('ar')[0]); e.click('settings'); right(p); check('대화 상자 중 메뉴 없음', not find(MN)); app.kill(); app.wait()
+    # 칸 경계를 끌어 너비 조절, 최소 너비, 다시 실행해도 유지
+    app = start(); e = View(ED); W3 = lambda: (e.load().H['zl'][0] + 2, e.H['canvas'][2], 1264 - e.H['zr'][0] - 6); pull = lambda i, d: (lambda p: e.drag(p, (p[0] + d, p[1])))(e.pt(i, .5, .7))
+    l0, c0, a0 = W3(); pull('zl', 60); pull('zr', -50); l1, c1, a1 = W3(); check('칸 너비 조절', abs(l1 - l0 - 60) <= 1 and abs(a1 - a0 - 50) <= 1 and c1 < c0 - 100, (l0, a0, l1, a1)); e.shot('31-wide')
+    e.drag(e.pt('zl', .5, .7), (900, 500), drop=False); e.shot('32-divider'); e.mouse(0x202, (900, 500)); check('배치 계획 최소 너비', W3()[1] >= 339, W3()); pull('zl', -900); pull('zr', 900); l2, c2, a2 = W3(); check('칸 최소 너비', (l2, a2) == (230, 296), (l2, a2)); e.shot('33-narrow')
+    pull('zl', 70); pull('zr', -44); w1 = W3(); app.kill(); app.wait(); check('너비 저장', data()['settings']['listWidth'] == 300 and data()['settings']['areaWidth'] == 340, data()['settings']); app = start(); e = View(ED); check('다시 실행해도 유지', W3() == w1, (W3(), w1))
+    U.SetWindowPos(e.h, 0, 0, 0, 940, 560, 0x16); time.sleep(.1); check('좁은 창에서 겹치지 않음', e.load().H['canvas'][2] >= 320, e.H['canvas']); e.shot('34-small'); app.kill(); app.wait()
     # 영역보다 큰 창: 배치 전 안내, 맞추기, 배치 결과에서 맞추기
     d = data(); keep = open(DATA, encoding='utf-8').read(); l = d['layouts'][0]; d['layouts'] = [l]; ws = l['areas'][0]
     l['areas'] = [{**ws, 'letter': 'A', 'rect': [0, 0, 400, 300], 'windows': []}, {**ws, 'letter': 'B', 'rect': [400, 0, 600, 900], 'windows': []}]

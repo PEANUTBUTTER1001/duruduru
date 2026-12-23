@@ -87,6 +87,19 @@ LRESULT Editor::onMessage(UINT m, WPARAM w, LPARAM l) {
         case WM_LBUTTONDOWN:
             if (!g_app->capId.empty()) g_app->stopCapture();
             break;
+        case WM_RBUTTONUP: {
+            if (!g_app->capId.empty()) g_app->stopCapture();
+            Pt p{GET_X_LPARAM(l) / scale(), GET_Y_LPARAM(l) / scale()};
+            if (g_app->dlg.type != Dialog::None || g_app->draw || dragging()) return 0;
+            closeEdit(true);
+            const wstring h = idAt(p);  // 그림 위에 겹친 안내나 버튼은 제외
+            int id = h == L"canvas" || h.rfind(L"ar", 0) == 0 || (h[0] == L'h' && h.size() < 4) ? areaAt(p) : 0;
+            if (!id) return 0;
+            if (g_app->sel != id) g_app->sel = id, g_app->cond = 0, g_app->fieldMsg.clear();
+            focus(L"canvas"), redraw();
+            areaMenu(id, {p.x, p.y, 0, 0});
+            return 0;
+        }
         case WM_SIZE:
             if (w == SIZE_MINIMIZED) freeGraphics();
             break;
@@ -122,6 +135,33 @@ bool Editor::onKey(UINT vk) {
 }
 
 // ---- 전체 구성 ----
+static constexpr float kListMin = 230, kAreaMin = 296, kPlanMin = 340;  // 940px 창에서도 세 칸이 모두 들어가는 크기
+
+void Editor::divider(const wchar_t* id, float x, bool left, float listW, float areaW) {
+    const float h = client().h - 52;
+    const R grab{left ? x - 2 : x - 6, 52, 8, h};  // 목록의 스크롤 막대를 가리지 않게 배치 계획 쪽으로 치우침
+    if (sizing_ == id || (!dragging() && hot(grab))) fill({x - 1, 52, 2, h}, T.cta);
+    HitOpt o;
+    o.cursor = IDC_SIZEWE, o.focus = false;
+    o.down = [=, this](Pt p) {
+        sizing_ = id;
+        startDrag(
+            [=, this](Pt q, bool) {
+                const float d = q.x - p.x, room = client().w - kPlanMin;
+                float l = listW, a = areaW;
+                if (left) l = std::clamp(l + d, kListMin, std::max(kListMin, room - a));
+                else a = std::clamp(a - d, kAreaMin, std::max(kAreaMin, room - l));
+                g_app->set.listW = (int)std::lround(l), g_app->set.areaW = (int)std::lround(a);
+            },
+            [this, l = g_app->set.listW, a = g_app->set.areaW](Pt, bool cancel) {
+                sizing_.clear();
+                auto& s = g_app->set;
+                if (cancel) s.listW = l, s.areaW = a;
+                else if (s.listW != l || s.areaW != a) g_app->persist();
+            });
+    };
+    hit(id, grab, nullptr, o);
+}
 void Editor::build() {
     App& A = *g_app;
     R c = client();
@@ -130,9 +170,17 @@ void Editor::build() {
     drops_.clear();
     topBar({0, 0, c.w, 52});
     float bh = c.h - 52;
-    windowList({0, 52, 276, bh});
-    areaPanel({c.w - 316, 52, 316, bh});
-    plan({276, 52, c.w - 592, bh});
+    // 창이 좁으면 저장한 너비는 그대로 두고 화면에서만 줄여 배치 계획의 최소 너비 확보
+    float lw = std::max(kListMin, (float)A.set.listW), aw = std::max(kAreaMin, (float)A.set.areaW);
+    if (float over = lw + aw + kPlanMin - c.w; over > 0) {
+        float a = lw - kListMin, b = aw - kAreaMin, k = std::min(1.f, over / std::max(1.f, a + b));
+        lw = std::round(lw - a * k), aw = std::round(aw - b * k);
+    }
+    windowList({0, 52, lw, bh});
+    areaPanel({c.w - aw, 52, aw, bh});
+    plan({lw, 52, c.w - lw - aw, bh});
+    divider(L"zl", lw, true, lw, aw);
+    divider(L"zr", c.w - aw, false, lw, aw);
     if (!ghost_.empty()) {
         float w = std::min(260.f, width(ghost_, fBold) + 26);
         R g{std::min(mouse().x + 12, c.w - w - 4), std::min(mouse().y + 10, c.h - 38), w, 33};
@@ -587,20 +635,38 @@ void Editor::canvas(R r) {
     if (focused() == L"canvas" && GetFocus() == h_ && GetKeyState(VK_TAB) < 0) frame(r.in(3), T.white, 2);
     popClip();
 }
+int Editor::areaAt(Pt p) const {
+    App& A = *g_app;
+    auto rect = [&](const Area& a) {
+        if (std::find(cv_.ids.begin(), cv_.ids.end(), a.mon) == cv_.ids.end()) return R{};
+        Rect w = cv_.work(a.mon);
+        return cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h});
+    };
+    for (auto& a : A.draft().areas) {
+        if (!rect(a).has(p)) continue;
+        // 선택한 영역이 겹쳐 가려져 있으면 왼쪽 위 손잡이로 선택
+        if (Area* s = A.area(A.sel)) if (R q = rect(*s); q.w > 0 && R{q.x + 4, q.y + 4, 30, 26}.has(p)) return s->id;
+        return a.id;
+    }
+    return 0;
+}
+void Editor::areaMenu(int id, R at) {
+    Area* a = g_app->area(id);
+    if (!a) return;
+    MenuItem c{L"영역 비우기", "clear", [id] {
+        App& A = *g_app;
+        if (Area* a = A.area(id)) A.engine.clearArea(*a), A.say(L"영역 " + ch(a->letter) + objParticle(a->letter) + L" 비웠습니다. 창은 그대로 있습니다."), A.redraw();
+    }};
+    c.off = g_app->engine.winsOf(*a).empty();
+    MenuItem d{L"영역 삭제", "del", [id] { g_app->deleteArea(id); }};
+    d.danger = true;
+    menu(at, {c, d});
+}
 void Editor::downOnCanvas(Pt p) {
     App& A = *g_app;
     focus(L"canvas");
     if (!A.draw)
-        for (auto& a : A.draft().areas) {
-            Rect w = cv_.work(a.mon);
-            if (std::find(cv_.ids.begin(), cv_.ids.end(), a.mon) == cv_.ids.end() || !cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h}).has(p)) continue;
-            // 선택한 영역이 겹쳐 가려져 있으면 왼쪽 위 손잡이로 이동
-            int id = a.id;
-            if (Area* s = A.area(A.sel); s && s->id != id && std::find(cv_.ids.begin(), cv_.ids.end(), s->mon) != cv_.ids.end()) {
-                Rect sw = cv_.work(s->mon);
-                R q = cv_.at({sw.x + s->r.x, sw.y + s->r.y, s->r.w, s->r.h});
-                if (R{q.x + 4, q.y + 4, 30, 26}.has(p)) id = s->id;
-            }
+        if (int id = areaAt(p)) {
             Area* t = A.area(id);
             if (A.sel != id) A.sel = id, A.cond = 0, A.fieldMsg.clear();
             freeze_ = true;
@@ -759,18 +825,7 @@ void Editor::detail(R r, float& y, Area& a) {
     tag(a.letter, {x, y + 14, 26, 26}, 14);
     text(L"영역 " + ch(a.letter), {x + 34, y + 14, 150, 26}, fHead, T.ink);
     R more{r.r() - 42, y + 13, 28, 28};
-    iconBtn(L"amore", more, "dots", L"더 보기", [this, id, more] {
-        Area* a = g_app->area(id);
-        if (!a) return;
-        MenuItem c{L"영역 비우기", "clear", [id] {
-            App& A = *g_app;
-            if (Area* a = A.area(id)) A.engine.clearArea(*a), A.say(L"영역 " + ch(a->letter) + objParticle(a->letter) + L" 비웠습니다. 창은 그대로 있습니다."), A.redraw();
-        }};
-        c.off = g_app->engine.winsOf(*a).empty();
-        MenuItem d{L"영역 삭제", "del", [id] { g_app->deleteArea(id); }};
-        d.danger = true;
-        menu(more, {c, d});
-    });
+    iconBtn(L"amore", more, "dots", L"더 보기", [this, id, more] { areaMenu(id, more); });
     y += 50;
     const Monitor mi = A.engine.monInfo(A.draft(), a.mon);
     combo(L"amon", {x, y, w, 32}, mi.name + (A.engine.on(a.mon) ? L"" : L" (연결 안 됨)"), [id] {
