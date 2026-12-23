@@ -1,0 +1,141 @@
+// 창 연결, 자동 매칭, 적용, 복원 규칙. 실제 창 조작은 Platform에 위임
+#pragma once
+#include <functional>
+
+#include "model.h"
+
+namespace dd {
+
+enum class WinState { Normal, Max, Min, Full };
+
+struct WinKey {
+    uint64_t hwnd = 0;
+    uint32_t pid = 0;
+    auto operator<=>(const WinKey&) const = default;
+    explicit operator bool() const { return hwnd != 0; }
+};
+
+struct Window {
+    WinKey key;
+    std::wstring exe, program, title, path, exePath, appId;
+    WinState state = WinState::Normal;
+    Rect rect;   // 일반 상태의 보이는 테두리
+    Rect shown;  // 지금 화면에 보이는 위치
+    bool topmost = false;
+    bool here = true;  // 현재 가상 데스크톱에 있음
+    bool operator==(const Window&) const = default;
+};
+
+enum class Fail { None, Gone, Elevated, Hung, Other };
+
+struct Before {
+    WinKey key;
+    std::wstring label;
+    Rect rect;
+    WinState state = WinState::Normal;
+    std::array<int, 16> raw{};  // Platform 전용 원본 위치 정보
+};
+
+struct PlaceResult {
+    Fail fail = Fail::None;
+    Rect actual;
+};
+
+struct Platform {
+    virtual ~Platform() = default;
+    virtual void scan(std::vector<Window>& wins, std::vector<Monitor>& mons) = 0;  // wins는 앞에 있는 창부터
+    virtual bool snapshot(const Window& w, Before& out) = 0;
+    virtual PlaceResult place(const Window& w, const Rect& visible) = 0;
+    virtual void raise(const std::vector<WinKey>& frontFirst) = 0;
+    virtual Fail restore(const Before& b) = 0;
+};
+
+struct Note {
+    bool skip = false;
+    std::vector<wchar_t> areas;
+    std::wstring text;
+};
+
+struct Outcome {
+    int placed = 0, skipped = 0;
+    bool changed = false;
+    std::wstring msg;
+    std::vector<Note> notes;
+};
+
+struct MatchItem {
+    int area = 0, slot = 0;
+    std::vector<WinKey> cand;
+};
+struct MatchResult {
+    std::vector<MatchItem> sure, vague;
+};
+
+struct Quick {
+    Layout layout;
+    bool empty = false;  // 만든 레이아웃이 없음
+    std::map<int, WinKey> links;
+    std::set<int> added;
+    std::vector<int> need;
+    WinKey sel;
+};
+
+class Engine {
+public:
+    explicit Engine(Platform& p) : os(p) {}
+
+    Platform& os;
+    std::vector<Window> wins;
+    std::vector<Monitor> mons;
+    std::map<int, WinKey> links;                  // 자리 → 창
+    std::map<int, std::vector<WinKey>> released;  // 영역에서 사용자가 분리한 창
+    std::set<int> okEmpty;                        // 일부러 비운 영역
+    std::map<std::wstring, std::wstring> subs;    // 분리된 모니터 → 대체 모니터
+    std::vector<std::vector<Before>> history;
+    int histMax = 10;
+
+    void refresh();
+    const Window* win(WinKey k) const;
+    const Monitor* mon(const std::wstring& id) const;
+    bool on(const std::wstring& id) const { return mon(id) != nullptr; }
+    const Monitor* primary() const;
+    const Monitor* monAt(const Rect& r) const;
+    std::wstring label(const Window& w) const;
+    std::wstring where(const Window& w) const;
+    std::vector<const Window*> hereWins() const;
+
+    const Window* linked(int slotId) const;
+    std::pair<const Area*, const Slot*> linkOf(const Layout& l, WinKey k) const;
+    std::vector<const Window*> winsOf(const Area& a) const;
+    std::vector<std::wstring> missing(const Layout& l) const;
+    std::optional<Rect> target(const Layout& l, const Area& a) const;
+    Monitor monInfo(const Layout& l, const std::wstring& id) const;  // 연결되지 않았으면 마지막 정보
+
+    std::wstring assign(Layout& l, int areaId, WinKey k, int slotId = 0);
+    void unlink(int areaId, int slotId);
+    void clearArea(const Area& a);
+    void setSub(const std::wstring& lost, const std::wstring& use);
+
+    MatchResult match(const Layout& l) const;
+    std::vector<int> askAreas(const Layout& l, const MatchResult& m) const;
+    Outcome apply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui);
+    Outcome restore();
+    void link(int areaId, int slotId, WinKey k);
+    void trimHistory();
+    void resetRun();
+
+    // 빠른 배치
+    Quick quickOpen(const Layout& src, WinKey active) const;
+    std::pair<Area*, Slot*> quickLink(Quick& q, WinKey k) const;
+    WinKey quickNext(Quick& q) const;
+    Area* quickTake(Quick& q, WinKey k) const;
+    void quickPut(Quick& q, int areaId, WinKey k) const;
+    int quickCount(const Quick& q) const;
+    void quickCommit(const Quick& q);  // 연결만 확정, 배치는 apply
+
+private:
+    void release(int areaId, WinKey k) { released[areaId].push_back(k); }
+    bool isReleased(int areaId, WinKey k) const;
+};
+
+}  // namespace dd

@@ -1,0 +1,45 @@
+// 레이아웃 모음, 설정, 저장 형식
+#pragma once
+#include "engine.h"
+
+namespace dd {
+
+enum Cmd { kApply, kRestore, kOpen, kQuick, kCmdCount };
+
+struct Settings {
+    std::array<Hotkey, kCmdCount> keys = defaults();
+    bool closeExits = false;  // 닫기 버튼으로 종료
+    int hist = 10;
+    bool trayTold = false;    // 트레이 상주 안내를 이미 표시함
+    static std::array<Hotkey, kCmdCount> defaults();
+};
+
+class Book {
+public:
+    std::vector<Layout> presets;
+    Layout draft;                  // 편집 중인 레이아웃
+    std::map<int, Layout> temp;    // 빠른 배치에서 바꾼 내용. 실행 중에만 유지
+
+    Book() { openBlank(); }
+    Layout* preset(int id);
+    Layout* current() { return preset(draft.id); }
+    bool dirty();
+    Layout* layoutOf(int id);
+    std::vector<Layout*> quickLayouts();
+    std::wstring blankName() const;
+    void openBlank();
+    void load(int id);
+    void save(const Engine& e);
+    void revert();
+    void saveAs(const std::wstring& name, Engine& e);
+    void removeCurrent();
+    void rename(const std::wstring& name);
+    void rememberMonitors(Layout& l, const Engine& e) const;
+};
+
+constexpr int kFormatVersion = 1;
+enum class LoadResult { Ok, Broken, Newer };
+std::string serialize(const Settings& s, const Book& b);
+LoadResult deserialize(const std::string& text, Settings& s, Book& b);
+
+}  // namespace dd

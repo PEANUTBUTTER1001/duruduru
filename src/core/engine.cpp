@@ -1,0 +1,377 @@
+#include "engine.h"
+
+#include <cmath>
+
+namespace dd {
+using std::wstring;
+
+static wstring programOf(const Engine& e, const wstring& exe) {
+    if (isUnknown(exe)) return L"Windows 앱";
+    for (auto& w : e.wins)
+        if (w.exe == exe && !w.program.empty()) return w.program;
+    auto n = exe.rfind(L'.');
+    return n == wstring::npos ? exe : exe.substr(0, n);
+}
+static wstring size(const Rect& r) { return std::to_wstring(r.w) + L" × " + std::to_wstring(r.h); }
+
+void Engine::refresh() {
+    os.scan(wins, mons);
+    std::erase_if(links, [&](auto& p) { return !win(p.second); });
+    for (auto& [_, v] : released) std::erase_if(v, [&](WinKey k) { return !win(k); });
+    std::erase_if(subs, [&](auto& p) { return on(p.first) || !on(p.second); });
+}
+const Window* Engine::win(WinKey k) const {
+    for (auto& w : wins)
+        if (w.key == k) return &w;
+    return nullptr;
+}
+const Monitor* Engine::mon(const wstring& id) const {
+    for (auto& m : mons)
+        if (m.id == id) return &m;
+    return nullptr;
+}
+const Monitor* Engine::primary() const {
+    for (auto& m : mons)
+        if (m.primary) return &m;
+    return mons.empty() ? nullptr : &mons[0];
+}
+const Monitor* Engine::monAt(const Rect& r) const {
+    for (auto& m : mons)
+        if (m.full.has(r.x + r.w / 2., r.y + r.h / 2.)) return &m;
+    return nullptr;
+}
+std::vector<const Window*> Engine::hereWins() const {
+    std::vector<const Window*> v;
+    for (auto& w : wins)
+        if (w.here) v.push_back(&w);
+    return v;
+}
+wstring Engine::label(const Window& w) const {
+    std::vector<uint64_t> same;  // 앞뒤 순서가 바뀌어도 번호가 유지되도록 창 핸들 순서 사용
+    for (auto& o : wins)
+        if (o.here == w.here && o.exe == w.exe && o.title == w.title) same.push_back(o.key.hwnd);
+    if (same.size() < 2) return w.title;
+    std::sort(same.begin(), same.end());
+    auto i = std::find(same.begin(), same.end(), w.key.hwnd) - same.begin();
+    return w.title + L" (" + std::to_wstring(i + 1) + L")";
+}
+wstring Engine::where(const Window& w) const {
+    if (!w.here) return L"다른 데스크톱";
+    const Monitor* m = monAt(w.shown);
+    if (!m) m = primary();
+    if (!m) return L"";
+    if (w.state != WinState::Normal)
+        return m->name + L", " + (w.state == WinState::Max ? L"최대화" : w.state == WinState::Min ? L"최소화" : L"전체 화면");
+    double h = (w.shown.x + w.shown.w / 2. - m->full.x) / m->full.w, v = (w.shown.y + w.shown.h / 2. - m->full.y) / m->full.h;
+    wstring p = h < .42 ? L"왼쪽" : h > .58 ? L"오른쪽" : L"", q = v < .42 ? L"위" : v > .58 ? L"아래" : L"";
+    if (!p.empty() && !q.empty()) p += L" ";
+    p += q;
+    return m->name + L", " + (p.empty() ? L"가운데" : p);
+}
+
+const Window* Engine::linked(int slotId) const {
+    auto i = links.find(slotId);
+    return i == links.end() ? nullptr : win(i->second);
+}
+std::pair<const Area*, const Slot*> Engine::linkOf(const Layout& l, WinKey k) const {
+    for (auto& a : l.areas)
+        for (auto& s : a.slots) {
+            auto i = links.find(s.id);
+            if (i != links.end() && i->second == k) return {&a, &s};
+        }
+    return {nullptr, nullptr};
+}
+std::vector<const Window*> Engine::winsOf(const Area& a) const {
+    std::vector<const Window*> v;
+    for (auto& s : a.slots)
+        if (auto w = linked(s.id)) v.push_back(w);
+    return v;
+}
+std::vector<wstring> Engine::missing(const Layout& l) const {
+    std::vector<wstring> v;
+    for (auto& a : l.areas)
+        if (!on(a.mon) && std::find(v.begin(), v.end(), a.mon) == v.end()) v.push_back(a.mon);
+    return v;
+}
+Monitor Engine::monInfo(const Layout& l, const wstring& id) const {
+    if (auto m = mon(id)) return *m;
+    auto i = l.mons.find(id);
+    if (i != l.mons.end()) return i->second;
+    Monitor m;
+    m.id = id, m.name = L"알 수 없는 모니터", m.full = m.work = {0, 0, 1920, 1080};
+    return m;
+}
+std::optional<Rect> Engine::target(const Layout& l, const Area& a) const {
+    if (auto m = mon(a.mon)) {
+        Rect r = a.r;
+        fitArea(r, m->work);  // 해상도가 줄어든 경우에도 화면 밖으로 배치하지 않음
+        return Rect{m->work.x + r.x, m->work.y + r.y, r.w, r.h};
+    }
+    auto s = subs.find(a.mon);
+    const Monitor* n = s == subs.end() ? nullptr : mon(s->second);
+    if (!n) return std::nullopt;
+    Rect o = monInfo(l, a.mon).work;
+    double f = std::min({1., (double)n->work.w / o.w, (double)n->work.h / o.h});
+    auto R = [f](int v) { return (int)std::lround(v * f); };
+    return Rect{n->work.x + R(a.r.x), n->work.y + R(a.r.y), R(a.r.r()) - R(a.r.x), R(a.r.b()) - R(a.r.y)};
+}
+
+bool Engine::isReleased(int areaId, WinKey k) const {
+    auto i = released.find(areaId);
+    return i != released.end() && std::find(i->second.begin(), i->second.end(), k) != i->second.end();
+}
+void Engine::link(int areaId, int slotId, WinKey k) {
+    links[slotId] = k;
+    if (auto i = released.find(areaId); i != released.end()) std::erase(i->second, k);
+}
+wstring Engine::assign(Layout& l, int areaId, WinKey k, int slotId) {
+    Area* a = l.area(areaId);
+    const Window* w = win(k);
+    if (!a || !w) return L"";
+    auto [pa, ps] = linkOf(l, k);
+    if (pa) {
+        if (pa->id == areaId && (!slotId || ps->id == slotId)) return L"이미 영역 " + wstring(1, a->letter) + L"에 있는 창입니다.";
+        int from = pa->id, sid = ps->id;  // 이전 영역의 자리와 조건까지 제거
+        links.erase(sid);
+        std::erase_if(l.area(from)->slots, [sid](const Slot& s) { return s.id == sid; });
+        if (from != areaId) release(from, k);
+    }
+    auto it = std::find_if(a->slots.begin(), a->slots.end(), [&](const Slot& s) { return slotId && s.id == slotId; });
+    if (it != a->slots.end()) {
+        if (auto o = links.find(it->id); o != links.end()) release(areaId, o->second);
+        if (it->exe != w->exe) {
+            if (isUnknown(it->exe) || isUnknown(w->exe)) it->autoLink = !isUnknown(w->exe);
+            it->exe = w->exe, it->kw.clear();
+        }
+    } else {
+        it = std::find_if(a->slots.begin(), a->slots.end(), [&](const Slot& s) { return !linked(s.id) && s.exe == w->exe && containsNoCase(w->title, s.kw); });
+        if (it == a->slots.end()) it = a->slots.insert(a->slots.begin(), makeSlot(w->exe));  // 새 창은 맨 앞
+    }
+    link(areaId, it->id, k);
+    okEmpty.erase(areaId);
+    return L"‘" + label(*w) + L"’ 창을 영역 " + a->letter + L"에 넣었습니다.";
+}
+void Engine::unlink(int areaId, int slotId) {
+    auto i = links.find(slotId);
+    if (i == links.end()) return;
+    release(areaId, i->second);
+    links.erase(i);
+}
+void Engine::clearArea(const Area& a) {
+    for (auto& s : a.slots) unlink(a.id, s.id);
+}
+void Engine::setSub(const wstring& lost, const wstring& use) {
+    if (use.empty()) subs.erase(lost);
+    else subs[lost] = use;
+}
+
+MatchResult Engine::match(const Layout& l) const {
+    std::set<WinKey> used;
+    std::vector<MatchItem> emp;
+    std::map<int, const Slot*> slots;
+    for (auto& a : l.areas)
+        for (auto& s : a.slots) {
+            if (auto w = linked(s.id)) used.insert(w->key);
+            else if (target(l, a) && (s.autoLink || isUnknown(s.exe))) emp.push_back({a.id, s.id, {}}), slots[s.id] = &s;
+        }
+    std::map<WinKey, int> cnt;
+    for (auto& e : emp)
+        for (auto& w : wins)
+            if (w.here && !used.contains(w.key) && w.exe == slots[e.slot]->exe && containsNoCase(w.title, slots[e.slot]->kw) && !isReleased(e.area, w.key))
+                e.cand.push_back(w.key), ++cnt[w.key];
+    MatchResult r;
+    for (auto& e : emp) {
+        if (e.cand.empty()) continue;
+        bool sure = !isUnknown(slots[e.slot]->exe) && e.cand.size() == 1 && cnt[e.cand[0]] == 1;
+        (sure ? r.sure : r.vague).push_back(e);
+    }
+    return r;
+}
+std::vector<int> Engine::askAreas(const Layout& l, const MatchResult& m) const {
+    std::vector<int> need, all;
+    bool any = !m.sure.empty();
+    for (auto& a : l.areas) {
+        any |= !winsOf(a).empty();
+        if (!target(l, a) || okEmpty.contains(a.id)) continue;
+        all.push_back(a.id);
+        if (a.slots.empty() || std::any_of(m.vague.begin(), m.vague.end(), [&](auto& e) { return e.area == a.id; })) need.push_back(a.id);
+    }
+    return need.empty() && !any ? all : need;
+}
+
+void Engine::trimHistory() {
+    if ((int)history.size() > histMax) history.erase(history.begin(), history.end() - histMax);
+}
+void Engine::resetRun() { links.clear(), released.clear(), okEmpty.clear(), subs.clear(), history.clear(); }
+
+Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui) {
+    Outcome o;
+    for (auto& e : sure)
+        if (!e.cand.empty()) link(e.area, e.slot, e.cand[0]);
+    for (auto& id : missing(l)) {
+        Note n{true, {}, monInfo(l, id).name + L" 모니터가 연결되어 있지 않습니다. 대신 쓸 모니터를 지정하면 배치할 수 있습니다."};
+        for (auto& a : l.areas)
+            if (a.mon == id && !target(l, a)) n.areas.push_back(a.letter);
+        if (!n.areas.empty()) o.notes.push_back(n);
+    }
+    for (auto& e : vague) {
+        const Area* a = l.area(e.area);
+        if (!a) continue;
+        wstring exe;
+        for (auto& s : a->slots)
+            if (s.id == e.slot) exe = s.exe;
+        wstring p = programOf(*this, exe);
+        o.notes.push_back({true, {a->letter}, gui ? p + L" 창을 선택하지 않았습니다." : isUnknown(exe) ? L"어떤 앱인지 확인할 수 없는 창이라 직접 선택해야 합니다." : L"맞는 " + p + L" 창이 여러 개라 직접 선택해야 합니다."});
+    }
+    std::vector<Before> before;
+    std::vector<WinKey> placed;
+    for (auto& a : l.areas) {
+        auto r = target(l, a);
+        if (!r) continue;
+        for (auto& s : a.slots) {
+            const Window* w = linked(s.id);
+            if (!w) continue;
+            wstring name = L"‘" + label(*w) + L"’ 창은 ";
+            auto skip = [&](const wchar_t* t) { o.notes.push_back({true, {a.letter}, name + t}); };
+            if (!w->here) { skip(L"다른 데스크톱에 있어 그대로 두었습니다."); continue; }
+            if (w->state == WinState::Full) { skip(L"전체 화면이라 그대로 두었습니다."); continue; }
+            Before b;
+            if (!os.snapshot(*w, b)) { skip(L"이미 닫혀 건너뛰었습니다."); continue; }
+            b.label = label(*w);
+            PlaceResult p = os.place(*w, *r);
+            if (p.fail != Fail::None) {
+                skip(p.fail == Fail::Gone ? L"이미 닫혀 건너뛰었습니다."
+                     : p.fail == Fail::Elevated ? L"관리자 권한으로 실행 중이라 옮길 수 없습니다. duruduru를 관리자 권한으로 실행하면 배치할 수 있습니다."
+                     : p.fail == Fail::Hung ? L"응답하지 않아 그대로 두었습니다."
+                                            : L"크기나 위치를 바꿀 수 없어 그대로 두었습니다.");
+                continue;
+            }
+            if (p.actual.w != r->w || p.actual.h != r->h)
+                o.notes.push_back({false, {a.letter}, name + L"크기 제한이 있어 " + size(p.actual) + L" 크기로 배치했습니다."});
+            if (b.state != WinState::Normal || !(b.rect == p.actual)) before.push_back(b);
+            placed.push_back(w->key);
+        }
+    }
+    os.raise(placed);
+    if (!before.empty()) history.push_back(before), trimHistory();
+    o.placed = (int)placed.size();
+    o.changed = !before.empty();
+    for (auto& n : o.notes) o.skipped += n.skip;
+    o.msg = !o.placed ? L"배치한 창이 없습니다." : o.changed ? L"창 " + std::to_wstring(o.placed) + L"개를 배치했습니다." : L"이미 이 배치대로 놓여 있습니다.";
+    if (o.skipped) o.msg += L" " + std::to_wstring(o.skipped) + L"건은 건너뛰었습니다.";
+    refresh();
+    return o;
+}
+
+Outcome Engine::restore() {
+    Outcome o;
+    if (history.empty()) {
+        o.msg = L"복원할 배치가 없습니다.";
+        return o;
+    }
+    auto h = history.back();
+    history.pop_back();
+    for (auto& b : h) {
+        const Window* w = win(b.key);
+        if (!w) continue;
+        wstring name = L"‘" + b.label + L"’ 창";
+        auto skip = [&](const wstring& t) { o.notes.push_back({true, {}, t}); };
+        if (!w->here) { skip(name + L"은 다른 데스크톱에 있어 지금 위치에 두었습니다."); continue; }
+        if (!monAt(b.rect)) { skip(name + L"이 있던 모니터가 연결되어 있지 않아 지금 위치에 두었습니다."); continue; }
+        Fail f = os.restore(b);
+        if (f == Fail::Gone) continue;
+        if (f != Fail::None) { skip(name + L"의 위치를 되돌리지 못했습니다."); continue; }
+        ++o.placed;
+    }
+    o.changed = o.placed > 0;
+    o.skipped = (int)o.notes.size();
+    o.msg = L"창 " + std::to_wstring(o.placed) + L"개를 이전 위치로 되돌렸습니다.";
+    if (o.skipped) o.msg += L" " + std::to_wstring(o.skipped) + L"건은 건너뛰었습니다.";
+    refresh();
+    return o;
+}
+
+// ---- 빠른 배치 ----
+Quick Engine::quickOpen(const Layout& src, WinKey active) const {
+    Quick q;
+    q.layout = src;
+    MatchResult m = match(src);
+    for (auto& a : src.areas)
+        for (auto& s : a.slots)
+            if (auto w = linked(s.id)) q.links[s.id] = w->key;
+    for (auto& e : m.sure) q.links[e.slot] = e.cand[0];
+    q.need = askAreas(src, m);
+    const Window* f = win(active);
+    auto h = hereWins();
+    q.sel = f && f->here && !quickLink(q, active).first ? active : quickNext(q);
+    if (!q.sel && !h.empty()) q.sel = h[0]->key;
+    return q;
+}
+std::pair<Area*, Slot*> Engine::quickLink(Quick& q, WinKey k) const {
+    for (auto& a : q.layout.areas)
+        for (auto& s : a.slots) {
+            auto i = q.links.find(s.id);
+            if (i != q.links.end() && i->second == k) return {&a, &s};
+        }
+    return {nullptr, nullptr};
+}
+WinKey Engine::quickNext(Quick& q) const {
+    for (auto w : hereWins())
+        if (!quickLink(q, w->key).first) return w->key;
+    return {};
+}
+Area* Engine::quickTake(Quick& q, WinKey k) const {
+    auto [a, s] = quickLink(q, k);
+    if (!a) return nullptr;
+    int id = s->id;
+    q.links.erase(id);
+    if (q.added.erase(id)) std::erase_if(a->slots, [id](const Slot& x) { return x.id == id; });
+    return a;
+}
+void Engine::quickPut(Quick& q, int areaId, WinKey k) const {
+    Area* a = q.layout.area(areaId);
+    const Window* w = win(k);
+    if (!a || !w || quickTake(q, k) == a) return;  // 같은 영역을 다시 지정하면 할당 취소
+    Slot *best = nullptr, *any = nullptr;
+    for (auto& s : a->slots)
+        if (!q.links.contains(s.id) && s.exe == w->exe) {
+            if (!any) any = &s;
+            if (!best && containsNoCase(w->title, s.kw)) best = &s;
+        }
+    if (!best) best = any;
+    if (!best) {
+        best = &*a->slots.insert(a->slots.begin(), makeSlot(w->exe));
+        q.added.insert(best->id);
+    }
+    q.links[best->id] = k;
+    WinKey n = quickNext(q);
+    q.sel = n ? n : k;
+}
+int Engine::quickCount(const Quick& q) const {
+    int n = 0;
+    for (auto& [_, k] : q.links)
+        if (auto w = win(k)) n += w->here;
+    return n;
+}
+void Engine::quickCommit(const Quick& q) {
+    for (auto& a : q.layout.areas) {
+        bool any = false;
+        auto inArea = [&](WinKey k) {
+            return std::any_of(a.slots.begin(), a.slots.end(), [&](const Slot& s) { auto i = q.links.find(s.id); return i != q.links.end() && i->second == k; });
+        };
+        for (auto& s : a.slots) {
+            auto old = links.find(s.id);
+            auto now = q.links.find(s.id);
+            if (old != links.end() && (now == q.links.end() || now->second != old->second)) {
+                WinKey k = old->second;
+                links.erase(old);
+                if (!inArea(k)) release(a.id, k);
+            }
+            if (now != q.links.end()) link(a.id, s.id, now->second), any = true;
+        }
+        if (any) okEmpty.erase(a.id);
+        else okEmpty.insert(a.id);
+    }
+}
+
+}  // namespace dd
