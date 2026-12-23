@@ -207,11 +207,13 @@ void Editor::topBar(R r) {
     line({0, r.b() - .5f}, {r.w, r.b() - .5f}, T.line);
     logo(16, 15, 22);
     const wstring& name = A.draft().name;
-    float x = 46, w = std::min(330.f, 7 + 46 + 10 + width(name, {15, 600}) + 10 + 16 + 9);
-    R lb{x, 8, w, 36};
+    const float iw = A.draft().icon.empty() ? 58.f : 44.f;
+    const R ib{46, 8, iw, 36}, lb{ib.r(), 8, std::min(330 - iw, 5 + width(name, {15, 600}) + 10 + 16 + 9), 36};
+    if (hot(ib)) fill(ib, T.hover, 7);
     if (hot(lb)) fill(lb, T.hover, 7);
-    drawLayout(*this, A.draft(), {x + 7, 11, 46, 30});
-    text(name, {x + 63, 8, w - 98, 36}, {15, 600}, T.ink);
+    drawLayout(*this, A.draft(), {ib.x + 6, 11, iw - 12, 30});
+    hit(L"licon", ib, [] { g_app->askIcon(); }, {L"눌러서 아이콘 바꾸기"});
+    text(name, {lb.x + 5, 8, lb.w - 40, 36}, {15, 600}, T.ink);
     glyph("dn", lb.r() - 25, 18, 16, T.ink);
     hit(L"layouts", lb, [this, lb] {
         App& A = *g_app;
@@ -230,6 +232,7 @@ void Editor::topBar(R r) {
         v.push_back(menuLine());
         v.push_back({L"새로 만들기", "plus", [] { g_app->newLayout(); }});
         v.push_back({L"이름 바꾸기", "pen", [=] { named(L"레이아웃 이름 바꾸기", g_app->draft().name, [](const wstring& s) { g_app->book.rename(s); if (g_app->book.current()) g_app->persist(); g_app->updateKeys(false); }); }});
+        v.push_back({L"아이콘 바꾸기", "face", [] { g_app->askIcon(); }});
         v.push_back({L"다른 이름으로 저장", "copy", [=] {
             named(L"다른 이름으로 저장", g_app->draft().name + L" 사본", [](const wstring& s) {
                 App& A = *g_app;
@@ -257,7 +260,7 @@ void Editor::topBar(R r) {
         v.push_back(del);
         menu(lb, v);
     });
-    x = lb.r() + 8;
+    const float x = lb.r() + 8;
     if (A.book.dirty()) button(L"save", {x, 10, 54, 32}, L"저장", Btn::Normal, [] { g_app->save(); }, true, nullptr, L"Ctrl+S");
     else if (A.book.current()) glyph("ck", x, 19, 14, T.ink3), text(L"저장됨", {x + 20, 10, 60, 32}, fSmall, T.ink3);
     float cx = x + 84;
@@ -1215,6 +1218,7 @@ void Editor::dialog(R all) {
         case Dialog::Help: bh = std::min(452.f, maxBody); break;
         case Dialog::Confirm: bh = bodyText + 4; break;
         case Dialog::Name: bh = 40.f + (d.err.empty() ? 0 : 24); break;
+        case Dialog::Icon: bh = 328.f + (d.err.empty() ? 0 : 24); break;
         case Dialog::AddNum: bh = 154.f + (d.err.empty() ? 0 : 44); break;
         case Dialog::Pick:
             if (d.replace) intro = L"기존 창은 연결만 해제되고 지금 위치에 그대로 있습니다.";
@@ -1265,6 +1269,10 @@ void Editor::dialog(R all) {
         field(L"d:name", {x, y, in, 32}, d.value, f);
         err(y + 38);
         ft = {{L"취소", Btn::Normal, close, true}, {L"확인", Btn::Primary, ok, true}};
+    } else if (d.type == Dialog::Icon) {
+        iconPicker(x, y, in);
+        err(y + 328);
+        ft = {{L"닫기", Btn::Normal, close, true}};
     } else if (d.type == Dialog::AddNum) {
         const Monitor* m = A.engine.mon(d.mon);
         if (!m) m = A.engine.primary();
@@ -1373,6 +1381,53 @@ void Editor::dialog(R all) {
         button(L"d:b" + to_wstring(i - ft.rbegin()), {fx, b.b() - 48, bw, 32}, i->t, i->k, i->f, i->on);
         fx -= 8;
     }
+}
+void Editor::iconPicker(float x, float y, float w) {
+    static const wchar_t* const all[] = {
+        L"💼", L"📊", L"📈", L"📝", L"📅", L"📧", L"📞", L"📁", L"📚", L"📌", L"✏️", L"🖨️",
+        L"💻", L"🖥️", L"⌨️", L"🖱️", L"⚙️", L"🔧", L"🧪", L"🎨", L"📷", L"🎬", L"🎧", L"🎙️",
+        L"🎮", L"🕹️", L"🎵", L"📺", L"🍿", L"⚽", L"🏃", L"🎸", L"🎲", L"🧩", L"🚗", L"✈️",
+        L"🏠", L"🏢", L"🏫", L"☕", L"🍚", L"🛒", L"💰", L"💬", L"🌐", L"🔍", L"🔒", L"⏰",
+        L"⭐", L"❤️", L"🔥", L"⚡", L"✅", L"🚀", L"🎯", L"💡", L"🌙", L"☀️", L"🌱", L"🐶",
+        L"1️⃣", L"2️⃣", L"3️⃣", L"4️⃣", L"5️⃣", L"🔴", L"🟠", L"🟡", L"🟢", L"🔵", L"🟣", L"⚫"};
+    constexpr int kCols = 12, n = (int)std::size(all);
+    const Layout& l = g_app->draft();
+    // 처음 상태인 배치 그림
+    const R own{x - 10, y, w + 20, 42};
+    if (hot(own)) fill(own, T.hover, 6);
+    drawLayout(*this, l, {x, y + 6, 46, 30}, false);
+    text(L"배치 그림으로 표시", {x + 58, y, w - 90, 42}, fBody, T.ink);
+    if (l.icon.empty()) glyph("ck", x + w - 18, y + 13, 16, T.ink);
+    HitOpt o;
+    o.key = [this](UINT vk) { if (vk != VK_DOWN) return false; focus(L"d:em0"); return true; };
+    hit(L"d:thumb", own, [] { g_app->setIcon(L""); }, o);
+    line({x, y + 49}, {x + w, y + 49}, T.line);
+    const float s = w / kCols;
+    for (int i = 0; i < n; ++i) {
+        const R c{x + i % kCols * s, y + 56 + i / kCols * 38.f, s, 38};
+        const bool on = l.icon == all[i];
+        if (on || hot(c)) fill(c.in(1), on ? T.press : T.hover, 6);
+        if (on) frame(c.in(1), T.on, 2, 6);
+        emoji(all[i], c, 20);
+        o.key = [this, i](UINT vk) {
+            const int to = i + (vk == VK_LEFT ? -1 : vk == VK_RIGHT ? 1 : vk == VK_UP ? -kCols : vk == VK_DOWN ? kCols : 0);
+            if (to == i) return false;
+            if (to < n) focus(to < 0 ? L"d:thumb" : L"d:em" + to_wstring(to));
+            return true;
+        };
+        hit(L"d:em" + to_wstring(i), c, [i] { g_app->setIcon(all[i]); }, o);
+    }
+    // 목록에 없는 이모지
+    Fn ok = [] {
+        App& A = *g_app;
+        const wstring e = oneEmoji(A.dlg.value);
+        if (e.empty()) A.dlg.err = L"이모지를 하나만 입력하세요.";
+        else A.setIcon(e);
+    };
+    Field f;
+    f.hint = L"다른 이모지. Windows 키와 마침표(.)를 함께 눌러 입력", f.change = [](const wstring& s) { g_app->dlg.value = s, g_app->dlg.err.clear(); }, f.enter = ok;
+    field(L"d:emoji", {x, y + 292, w - 72, 32}, g_app->dlg.value, f);
+    button(L"d:emok", {x + w - 64, y + 292, 64, 32}, L"지정", Btn::Normal, ok, !g_app->dlg.value.empty());
 }
 void Editor::sideTabs(R b, const std::vector<NavTab>& tabs, bool lastBelow) {
     const float top = b.y + 54, bot = b.b() - 62;

@@ -144,7 +144,7 @@ def main():
     e.click(e.ids('sm')[0]); View(MN).shot('09-slot-menu'); menu(2); check('자동 연결 설정', e.has('제목에 들어 있는 단어')); e.type(e.ids('sk')[0], '보고서'); e.shot('10-detail')
     e.click(e.ids('sm')[0]); menu(1); check('연결 해제', e.has('제목에 ‘보고서’'))
     # 이름, 다른 이름으로 저장
-    e.click('layouts'); View(MN).shot('11-layout-menu'); menu(3); e.type('d:name', '회의', True); check('다른 이름으로 저장', len(data()['layouts']) == 2 and e.has('회의')); check('저장됨', e.has('저장됨'))
+    e.click('layouts'); View(MN).shot('11-layout-menu'); menu(4); e.type('d:name', '회의', True); check('다른 이름으로 저장', len(data()['layouts']) == 2 and e.has('회의')); check('저장됨', e.has('저장됨'))
     # 설정
     e.click('settings'); check('단축키 표시', e.has('빠른 배치 열기')); e.shot('12-settings')
     c = find(CT, False); e.click('kc:0'); check('입력 대기', e.has('새 단축키를 누르세요')); send(c, 0x8002, 4, ord('K')); check('조합 안내', e.has('Ctrl 또는 Alt')); send(c, 0x8002, 7, ord('W')); check('중복 안내', e.has('에서 쓰고 있습니다')); e.shot('13-capture')
@@ -269,6 +269,15 @@ try:
         e.click('settings'); e.click('d:t3'); check('설정에서 표시', e.has('비워 두면 원래 이름')); e.shot('60-nick-settings'); e.type('d:mn' + ms[1][4:], '왼쪽 큰 화면'); check('설정에서도 중복 거절', e.has('다른 모니터에서 쓰고 있는 이름')); e.shot('61-nick-settings-err'); e.type('d:mn' + ms[1][4:], '세로'); check('설정에서 변경', len(data()['settings']['monitorNames']) == 2 and not e.has('쓰고 있는 이름')); e.click('d:done')
     app.kill(); app.wait(); app = start(); e = View(ED); check('다시 실행해도 닉네임 유지', e.has('왼쪽 큰 화면')); hot(4); q = View(QK); check('빠른 배치에도 닉네임', q.has('왼쪽 큰 화면') or q.has('세로'), q.T); hot(4)
     r = e.load().H[ms[0]]; right((r[0] + r[2] // 2, r[1] + r[3] // 2)); View(MN).shot('62-nick-menu'); menu(1); check('원래 이름으로', not e.has('왼쪽 큰 화면') and all(n['id'] != ms[0][4:] for n in data()['settings'].get('monitorNames', []))); e.click(ms[0]); e.type('d:name', '가' * 40); check('긴 이름 제한', max(len(n['name']) for n in data()['settings']['monitorNames']) == 30); U.SetWindowPos(W.HWND(e.h), None, 0, 0, 940, 620, 0x16); time.sleep(.2); e.shot('63-nick-long'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 레이아웃 아이콘: 이모지 고르기, 직접 입력, 메뉴, 빠른 배치, 다시 실행, 배치 그림으로 복귀
+    app = start(); e = View(ED); cur = lambda: data()['layouts'][data()['current']].get('icon'); saved0 = e.has('저장됨'); wide = e.H['licon'][2]
+    e.click('licon'); check('아이콘 선택 창', e.has('레이아웃 아이콘') and len(e.ids('d:em')) == 73, e.ids('d:em')); e.shot('77-icon-dialog'); e.click('d:em4'); check('이모지 지정', cur() == '📅' and e.has('📅') and not e.has('레이아웃 아이콘') and e.has('저장됨') == saved0, cur()); check('그림 자리 너비', e.H['licon'][2] < wide and e.H['licon'][0] + e.H['licon'][2] <= e.H['layouts'][0]); e.shot('78-icon')
+    e.click('layouts'); View(MN).shot('79-icon-menu'); check('메뉴에도 이모지', View(MN).has('📅')); menu(len(data()['layouts']) + 2); check('메뉴에서 열기', e.has('레이아웃 아이콘')); e.shot('80-icon-selected')
+    e.type('d:emoji', 'abc'); check('이모지가 아니면 거절', e.has('이모지를 하나만') and cur() == '📅'); e.shot('81-icon-err'); e.type('d:emoji', '🦊📅'); check('두 개는 거절', e.has('이모지를 하나만') and cur() == '📅'); e.type('d:emoji', ' 🦊 '); check('직접 입력', cur() == '🦊' and not e.has('레이아웃 아이콘'), cur())
+    e.click('licon'); e.key(0x28); e.key(0x27); e.key(0x28); e.key(13); check('방향키로 선택', cur() == '🖥️', cur()); e.click('licon'); e.type('d:emoji', '🐱', False); e.click('d:emok'); check('지정 버튼', cur() == '🐱', cur())
+    app.kill(); app.wait(); app = start(); e = View(ED); check('다시 실행해도 아이콘 유지', e.has('🐱')); hot(4); q = View(QK); check('빠른 배치에도 아이콘', q.has('🐱')); q.shot('82-icon-quick'); hot(4)
+    U.SetWindowPos(W.HWND(e.h), None, 0, 0, 940, 560, 0x16); time.sleep(.1); e.click('licon'); e.shot('83-icon-small'); b = e.load().H; check('작은 창에서도 모두 표시', b['d:b0'][1] > b['d:emoji'][1] + b['d:emoji'][3] and b['d:em71'][1] + b['d:em71'][3] <= b['d:emoji'][1]); e.key(27); check('Esc는 그대로', cur() == '🐱')
+    e.click('licon'); e.click('d:thumb'); check('배치 그림으로 복귀', cur() is None and not e.has('🐱') and e.H['licon'][2] == wide); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 넣은 프로그램만 한 번에 비우기
     app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); a0 = {i: e.H[i][2:] for i in e.ids('ar')}; pos = vis(mh); check('초기화 전', e.has('win_tests 자리') and e.has('초기화') and 'reset' in e.H); e.shot('40-before-reset')
     e.click('reset'); e.load(); check('초기화', {i: e.H[i][2:] for i in e.ids('ar')} == a0 and e.has('모두 비웠습니다') and not e.has('win_tests 자리') and 'reset' not in e.H and vis(mh) == pos, e.T); e.shot('41-reset')

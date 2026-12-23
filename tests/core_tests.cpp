@@ -457,6 +457,26 @@ static void nicknames() {
     v.e.setNick(d, L"aoc", L"AOC"), CHECK(v.e.nicks.empty());
     CHECK(deserialize("{\"version\":1,\"settings\":{\"monitorNames\":[{},5,{\"id\":\"a\"},{\"id\":\"b\",\"name\":\"" + std::string(99, 'x') + "\"}]}}", s2, b2) == LoadResult::Ok && s2.nicks.size() == 1 && s2.nicks[L"b"].size() == kNickMax);
 }
+static void icons() {
+    for (auto s : {L"💼", L"✏️", L"☕", L"1️⃣", L"👨‍👩‍👧", L"👍🏽", L"🇰🇷", L"🏴\U000E0067\U000E0062\U000E007F"}) CHECK(oneEmoji(s) == s && oneEmoji(L"  " + std::wstring(s) + L" ") == s);
+    for (auto s : {L"", L" ", L"가", L"A", L"1", L"#", L"💼📊", L"💼a", L"a💼", L"🇰", L"\x200D", L"💼\x200D", L"\xD83D", L"\xFE0F"}) CHECK(oneEmoji(s).empty());
+    CHECK(oneEmoji(std::wstring(40, L'☕')).empty());
+    Env v;
+    v.tpl(L"lg", 0);
+    auto& b = v.b;
+    b.setIcon(L"💼"), b.save(v.e);
+    Settings s, s2;
+    Book b2;
+    const std::string t = serialize(s, b);
+    CHECK(t.find(utf8(L"💼")) != std::string::npos && deserialize(t, s2, b2) == LoadResult::Ok && b2.draft.icon == L"💼" && b2.presets[0].icon == L"💼" && serialize(s2, b2) == t);
+    // 저장한 레이아웃은 이름처럼 바로 바뀌고, 사본에도 이어짐
+    b.setIcon(L"☕"), CHECK(!b.dirty() && b.current()->icon == L"☕");
+    b.saveAs(L"사본", v.e), b.setIcon(L""), CHECK(b.presets[0].icon == L"☕" && b.presets[1].icon.empty() && serialize(s, b).find(utf8(L"☕")) != std::string::npos);
+    b.load(b.presets[0].id), b.revert(), CHECK(b.draft.icon == L"☕");
+    b.load(b.presets[1].id), b.removeCurrent(), CHECK(b.draft.icon == L"☕");
+    b.setIcon(L""), CHECK(serialize(s, b).find("\"icon\"") == std::string::npos);
+    CHECK(deserialize("{\"version\":1,\"layouts\":[{\"name\":\"a\",\"icon\":\"abc\"},{\"name\":\"b\",\"icon\":5}]}", s2, b2) == LoadResult::Ok && b2.presets.size() == 2 && b2.presets[0].icon.empty() && b2.presets[1].icon.empty());
+}
 static void paths() {
     CHECK(pathTail(L"C:\\a\\build\\Release", 2) == L"...build\\Release" && pathTail(L"C:\\a\\build\\Release\\", 1) == L"...Release");
     CHECK(pathTail(L"C:\\Users\\나", 2) == L"...Users\\나" && pathTail(L"C:\\Users", 2) == L"C:\\Users" && pathTail(L"C:\\", 2) == L"C:\\" && pathTail(L"C:\\", 1) == L"C:\\");
@@ -512,6 +532,6 @@ static void session() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session(), minimized(), nicknames();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session(), minimized(), nicknames(), icons();
     return report("core");
 }

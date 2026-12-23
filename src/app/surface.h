@@ -51,6 +51,7 @@ public:
     float width(const std::wstring& s, Font f) { return std::ceil(measure(s, f).width) + 1; }
     void glyph(const char* name, float x, float y, float size, Color c);
     void logo(float x, float y, float size);
+    void emoji(const std::wstring& s, R r, float size);  // 가운데에 색이 있는 그림으로 표시
     void appIcon(const std::wstring& path, const std::wstring& appId, R r);
     void pushClip(R r);
     void popClip();

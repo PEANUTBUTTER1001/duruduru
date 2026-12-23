@@ -131,6 +131,18 @@ void Surface::text(const wstring& s, R r, Font f, Color c, int flags) {
 #endif
     if (auto l = layout(s, f, r.w, r.h, flags)) rt_->DrawTextLayout({r.x, r.y}, l.Get(), brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
+void Surface::emoji(const wstring& s, R r, float size) {
+#ifdef DD_TEST_HOOKS
+    texts_.push_back(s);
+#endif
+    auto l = layout(s, {size, 400}, r.w, r.h, kCenter);
+    if (!l) return;
+    l->SetFontFamilyName(L"Segoe UI Emoji", {0, (UINT32)s.size()});
+    Com<IDWriteInlineObject> none;
+    DWRITE_TRIMMING t{DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0};
+    l->SetTrimming(&t, none.Get());
+    rt_->DrawTextLayout({r.x, r.y}, l.Get(), brush(T.ink), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+}
 D2D1_SIZE_F Surface::measure(const wstring& s, Font f, float w) {
     auto l = layout(s, f, w, 10000, kWrap | kTop);
     DWRITE_TEXT_METRICS m{};

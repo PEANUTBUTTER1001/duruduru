@@ -20,7 +20,7 @@ struct Snack {
     std::optional<Snap> back;
 };
 struct Dialog {
-    enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes, Help } type = None;
+    enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes, Help, Icon } type = None;
     std::wstring title, body, value, err, hint;
     struct B { std::wstring text; Btn kind; Fn run; };
     std::vector<B> btns;
@@ -83,6 +83,8 @@ public:
     std::vector<std::wstring> viewable();
     std::wstring renameMon(const std::wstring& id, const std::wstring& nick);  // 바꾸지 못하면 이유
     void askMonName(const std::wstring& id);
+    void askIcon();
+    void setIcon(const std::wstring& emoji);  // 비우면 배치 그림
     Rect workOf(const std::wstring& mon) { return engine.monInfo(book.draft, mon).work; }
     std::wstring programName(const std::wstring& exe) const;
     const Window* sample(const std::wstring& exe) const;
@@ -164,7 +166,7 @@ struct MapView {  // 모니터 좌표를 화면 좌표로 변환
     Pt from(Pt p) const { return {p.x / s + ox, p.y / s + oy}; }
 };
 void drawLocator(Surface& u, const Window& w, R r, bool onDark = false);
-void drawLayout(Surface& u, const Layout& l, R r);
+void drawLayout(Surface& u, const Layout& l, R r, bool icon = true);  // icon: 지정한 이모지가 있으면 그림 대신 표시
 void drawMonitor(Surface& u, const MapView& v, const Monitor& m, bool on, bool showSize);
 struct TileOpt { Rect min; bool size = false, gone = false, need = false, drop = false, hover = false; std::wstring empty; };
 void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R r, const TileOpt& o);
@@ -202,6 +204,7 @@ private:
     void dialog(R all);
     void settings(R d);
     void help(R d);
+    void iconPicker(float x, float y, float w);
     void sideTabs(R d, const std::vector<NavTab>& tabs, bool lastBelow = false);  // lastBelow: 마지막 항목을 맨 아래에 배치
     float about(float x, float y, float w);
     float keyRow(const KeyDef& k, float x, float y, float w);

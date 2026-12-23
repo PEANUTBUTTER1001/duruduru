@@ -314,6 +314,20 @@ void App::askMonName(const wstring& id) {
     if (editor) editor->focus(L"d:name");
     redraw();
 }
+void App::askIcon() {
+    dlg = {};
+    dlg.type = Dialog::Icon, dlg.title = L"레이아웃 아이콘";
+    if (editor) editor->focus(L"d:thumb");
+    redraw();
+}
+void App::setIcon(const wstring& emoji) {
+    dlg = {};
+    if (emoji != draft().icon) {
+        book.setIcon(emoji);
+        if (book.current()) persist();
+    }
+    redraw();
+}
 const Window* App::sample(const wstring& exe) const {
     for (auto& w : engine.wins)
         if (w.exe == exe) return &w;

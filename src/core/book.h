@@ -36,6 +36,7 @@ public:
     void saveAs(const std::wstring& name, Engine& e);
     void removeCurrent();
     void rename(const std::wstring& name);
+    void setIcon(const std::wstring& emoji);  // 비우면 배치 그림
     void rememberMonitors(Layout& l, const Engine& e) const;
 };
 
