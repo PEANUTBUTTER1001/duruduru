@@ -695,6 +695,14 @@ void App::startCapture(const wstring& id) {
     keyIds_.clear(), keySig_.clear();
     capId = id, capErr.clear();
     hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, keyHook, GetModuleHandleW(nullptr), 0);
+#ifdef DD_TEST_HOOKS
+    if (hook_ && !env(L"DD_TEST_NOHOOK").empty()) UnhookWindowsHookEx(hook_), hook_ = nullptr;
+#endif
+    if (!hook_) {  // 키를 받을 수 없으므로 기다리지 않고 기존 단축키로 되돌림
+        stopCapture();
+        toast(L"단축키 입력을 시작하지 못했습니다", L"다시 눌러 보세요.");
+        return;
+    }
     redraw();
 }
 void App::stopCapture() {

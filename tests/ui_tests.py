@@ -335,6 +335,10 @@ try:
     e.click(e.ids('sel')[0]); e.click('amore'); menu(-1); k = len(e.ids('sel')); check('저장하지 않은 변경', 'save' in e.load().H); check('강제 종료는 허용', end(0x40000000) == 1 and 'd:bg' not in e.load().H)
     e.click('w:x'); check('숨김', not find(ED)); check('종료를 막고 저장 확인', end() == 0 and bool(find(ED)) and e.has('변경한 내용을 저장할까요') and bool(why())); check('다시 요청해도 유지', end() == 0 and e.has('변경한 내용을 저장할까요')); e.shot('77-shutdown')
     e.click('d:b2'); check('취소하면 편집 유지', app.poll() is None and len(e.ids('sel')) == k and 'save' in e.load().H); end(); e.click('d:b0'); check('저장 후 종료', wait(lambda: app.poll() is not None) is not None); app = start(); e = View(ED); check('종료 때 저장한 내용', len(e.ids('sel')) == k and 'save' not in e.H, (k, e.ids('sel'))); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 단축키 입력을 시작하지 못하면 바로 취소하고 기존 단축키를 다시 등록
+    hk = data()['settings']['hotkeys']['apply']; own = lambda: not U.RegisterHotKey(None, 701, hk['mods'], hk['vk']) or not U.UnregisterHotKey(None, 701)
+    app = start(); e = View(ED); e.click('settings'); check('기존 단축키 등록', own()); e.click('kc:0'); check('입력 중에는 해제', e.has('새 단축키를 누르세요') and not own()); e.key(27); app.kill(); app.wait()
+    ENV['DD_TEST_NOHOOK'] = '1'; app = start(); e = View(ED); e.click('settings'); e.click('kc:0'); t = wait(lambda: find(TS)); check('입력 시작 실패 안내', bool(t) and View(TS, t).has('단축키 입력을 시작하지 못했습니다')); check('입력 대기 없이 단축키 유지', not e.has('새 단축키를 누르세요') and own() and data()['settings']['hotkeys']['apply'] == hk); e.shot('78-capture-fail'); app.kill(); app.wait(); del ENV['DD_TEST_NOHOOK']
     # 연결되지 않은 모니터의 영역
     d = data(); keep = open(DATA, encoding='utf-8').read()
     for l in d['layouts']:
