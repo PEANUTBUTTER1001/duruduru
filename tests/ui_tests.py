@@ -154,6 +154,8 @@ def main():
     e.click('d:t4'); v = open(os.path.join(os.path.dirname(__file__), '../src/app/version.h'), encoding='utf-8').read().split('DD_VERSION "')[1].split('"')[0]; check('버전 표시', e.has('버전 ' + v) and e.has('오픈소스 라이선스')); b = e.H; check('맨 아래 항목', b['d:t4'][1] == max(b[k][1] for k in b if k.startswith('d:t'))); e.shot('71-about')
     for i, t in ((1, 'Copyright (c) Microsoft'), (2, 'Inno Setup License')): e.click(f'd:lic{i}'); check(f'라이선스 전문 {i}', e.has(t) and 'd:licback' in e.H); e.shot(f'{71 + i}-license-{i}'); r = W.RECT(); U.GetWindowRect(W.HWND(e.h), C.byref(r)); y0 = e.H['d:licback'][1]; [send(e.h, 0x20A, (0x10000 - 1200) << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; check(f'전문 스크롤 {i}', e.load().H.get('d:licback', (0, -9999))[1] < y0); e.shot(f'{73 + i}-license-end-{i}'); [send(e.h, 0x20A, 1200 << 16, (r.top + 400) << 16 | (r.left + 700) & 0xffff) for _ in range(40)]; e.click('d:licback'); check('목록으로', 'd:lic2' in e.load().H)
     e.click('d:lic1'); e.click('d:t2'); e.click('d:t4'); check('다시 열면 목록', 'd:lic1' in e.load().H); e.click('d:done')
+    for i, fx, fy in (('x 버튼', .5, .5), ('바깥', .02, .5)): e.click('settings'); e.click('d:bg', .5, .04); check(f'설정 안쪽은 유지: {i}', 'd:done' in e.load().H); e.click('d:x' if i == 'x 버튼' else 'd:dim', fx, fy); check(f'{i} 눌러 설정 닫기', 'd:done' not in e.load().H)
+    for i in ('help', 'licon', 'addnum', 'addwin'): e.click(i); e.click('d:bg', .5, .04); check(f'안쪽은 유지: {i}', 'd:bg' in e.load().H); e.click('d:dim', .02, .5); check(f'바깥 눌러 닫기: {i}', 'd:bg' not in e.load().H)
     e.type('find', '최소', False); check('창 찾기', e.has('1개')); e.type('find', '', False); check('찾기 해제', e.has('5개'))
     # 빠른 배치: 등록 번호는 1 적용, 2 복원, 3 열기, 4 빠른 배치
     hot(4); q = View(QK); check('빠른 배치', q.has('창 고르기')); q.shot('15-quick'); q.key(40); q.key(40); q.key(ord('B')); check('글자로 넣기', any('개 배치' in t for t in q.load().T)); q.shot('16-quick-put')
@@ -189,7 +191,7 @@ try:
     app = start(); e = View(ED); check('재시작 후 도움말 자동 표시 없음', not e.has('1. 자리 만들기')); check('재시작 후 레이아웃', e.has('저장됨')); check('재시작 후 복원 없음', 'restore' not in e.H)
     # 후보가 여러 개: 편집 창에서는 선택 대화 상자, 단축키에서는 빠른 배치
     hs = finds_kid(); old = [vis(h) for h in hs]
-    e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
+    e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click('d:dim', .02, .5); check('바깥 눌러 창 고르기 취소', 'd:bg' not in e.load().H); e.click('apply'); m = e.ids('d:m'); e.click(m[0]); e.shot('20-match')
     check('고르기 전 이동 없음', [vis(h) for h in hs] == old); e.click('d:b0'); time.sleep(.1); check('고른 창만 이동', sum(a != b for a, b in zip(old, [vis(h) for h in hs])) == 1); e.click('restore'); time.sleep(.1); check('선택 후 복원', [vis(h) for h in hs] == old)
     app.kill(); app.wait(); app = start(); e = View(ED); hot(1); q = View(QK); check('단축키는 빠른 배치로 선택', q.has('창을 고르세요')); q.shot('21-need'); q.key(27); check('취소 시 이동 없음', [vis(h) for h in hs] == old); app.kill(); app.wait()
     # 대화 상자를 연 채 다른 레이아웃을 적용해도 처음 물은 레이아웃만 바뀜
@@ -222,7 +224,7 @@ try:
     e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[0]); check('배치 전 안내', e.has('더 작아지지 않아') and e.has('최소 ') and 'grow' in e.H, e.T); e.shot('24-too-small')
     hot(4); q = View(QK); check('빠른 배치 안내', q.has('최소 ') or q.has('!')); q.shot('25-quick-small'); q.key(27)
     e.click('grow'); check('맞추기와 옆 영역', e.has('크기를 6') and e.has('옆 영역 B') and 'grow' not in e.H, e.T); e.shot('26-fitted'); e.click('s:back'); check('맞추기 되돌리기', 'grow' in e.load().H)
-    e.click('apply'); time.sleep(.1); check('배치 결과', e.has('1개는 영역보다 큽니다')); e.click('s:notes'); check('결과에서 맞추기', e.has('영역을 창 크기에 맞추기')); e.shot('27-notes'); e.click('d:b1'); check('결과에서 맞춤', 'grow' not in e.load().H and e.has('크기를 6'), e.T)
+    e.click('apply'); time.sleep(.1); check('배치 결과', e.has('1개는 영역보다 큽니다')); e.click('s:notes'); e.click('d:dim', .02, .5); check('바깥 눌러 결과 닫기', 'd:bg' not in e.load().H); e.click('s:notes'); check('결과에서 맞추기', e.has('영역을 창 크기에 맞추기')); e.shot('27-notes'); e.click('d:b1'); check('결과에서 맞춤', 'grow' not in e.load().H and e.has('크기를 6'), e.T)
     # 창의 최소 크기보다 작게 줄이지 못함: 끌기, 수치, 비율
     a = e.ids('ar')[-1]; r = e.load().H[a]; p = e.pt('h10'); e.drag(p, (p[0] - 60, p[1] - 40), drop=False); check('끌어서 줄이기 막음', e.load().H[a] == r and e.has('더 줄일 수 없습니다'), e.H[a]); e.shot('28-limit'); e.mouse(0x202, (p[0] - 60, p[1] - 40)); check('놓으면 안내 사라짐', not e.has('더 줄일 수 없습니다'))
     e.drag(p, (p[0] + 40, p[1] + 30)); check('늘리기는 가능', e.load().H[a][2] > r[2] + 20); p = e.pt('h10'); e.drag(p, (p[0] - 90, p[1] - 90)); check('최소 크기까지만 줄어듦', e.load().H[a][2:] == r[2:], (r, e.H[a]))
