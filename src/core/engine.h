@@ -104,6 +104,7 @@ public:
     std::map<std::wstring, std::wstring> subs;    // 분리된 모니터 → 대체 모니터
     std::vector<std::vector<Before>> history;
     int histMax = 10;
+    std::map<std::wstring, std::wstring> nicks;   // 모니터 → 사용자가 지정한 이름
 
     void refresh();
     const Window* win(WinKey k) const;
@@ -133,6 +134,9 @@ public:
     bool canGrow(const Layout& l, const Area& a) const;
     struct Grown { std::vector<wchar_t> cut, over; };  // 함께 줄인 영역, 겹치게 된 영역
     Grown grow(Layout& l, int areaId) const;
+    void nameMon(Monitor& m) const;  // 닉네임을 반영해 표시할 이름 결정
+    std::wstring nickError(const Layout& l, const std::wstring& id, const std::wstring& nick) const;  // 쓸 수 있으면 빈 문자열
+    void setNick(const Layout& l, const std::wstring& id, const std::wstring& nick);  // 비우면 장치 이름으로 복귀
     Monitor monInfo(const Layout& l, const std::wstring& id) const;  // 연결되지 않았으면 마지막 정보
 
     std::wstring assign(Layout& l, int areaId, WinKey k, int slotId = 0);

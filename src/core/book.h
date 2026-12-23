@@ -12,6 +12,7 @@ struct Settings {
     int hist = 10;
     bool trayTold = false;    // 트레이 상주 안내를 이미 표시함
     int listW = 276, areaW = 316;  // 편집 화면의 '열린 창'과 '영역' 칸 너비
+    std::map<std::wstring, std::wstring> nicks;  // 모니터 닉네임
     static std::array<Hotkey, kCmdCount> defaults();
 };
 
@@ -38,7 +39,7 @@ public:
     void rememberMonitors(Layout& l, const Engine& e) const;
 };
 
-constexpr int kFormatVersion = 1;
+constexpr int kFormatVersion = 1, kNickMax = 30;
 enum class LoadResult { Ok, Broken, Newer };
 std::string serialize(const Settings& s, const Book& b);
 LoadResult deserialize(const std::string& text, Settings& s, Book& b);

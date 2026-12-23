@@ -16,6 +16,7 @@ static wstring size(const Rect& r) { return std::to_wstring(r.w) + L" × " + std
 
 void Engine::refresh() {
     os.scan(wins, mons);
+    for (auto& m : mons) m.real = m.name, nameMon(m);
     std::erase_if(links, [&](auto& p) { return !win(p.second); });
     std::erase_if(limits_, [&](auto& p) { return !win(p.first); });
     for (auto& [_, v] : released) std::erase_if(v, [&](WinKey k) { return !win(k); });
@@ -105,12 +106,31 @@ std::vector<wstring> Engine::missing(const Layout& l) const {
         if (!on(a.mon) && std::find(v.begin(), v.end(), a.mon) == v.end()) v.push_back(a.mon);
     return v;
 }
+void Engine::nameMon(Monitor& m) const {
+    if (m.real.empty()) m.real = m.name;
+    auto i = nicks.find(m.id);
+    m.name = i == nicks.end() ? m.real : i->second;
+}
+wstring Engine::nickError(const Layout& l, const wstring& id, const wstring& nick) const {
+    if (nick.empty() || nick == monInfo(l, id).real) return L"";
+    auto eq = [&](const wstring& s) { return s.size() == nick.size() && containsNoCase(s, nick); };
+    auto same = [&](const Monitor& m) { return m.id != id && (eq(m.name) || eq(m.real)); };  // 원래 이름으로 되돌려도 겹치지 않게
+    bool used = std::any_of(mons.begin(), mons.end(), same);
+    for (auto& i : missing(l)) used |= same(monInfo(l, i));
+    return used ? L"다른 모니터에서 쓰고 있는 이름입니다." : L"";
+}
+void Engine::setNick(const Layout& l, const wstring& id, const wstring& nick) {
+    if (nick.empty() || nick == monInfo(l, id).real) nicks.erase(id);
+    else nicks[id] = nick;
+    for (auto& m : mons) nameMon(m);
+}
 Monitor Engine::monInfo(const Layout& l, const wstring& id) const {
     if (auto m = mon(id)) return *m;
     auto i = l.mons.find(id);
-    if (i != l.mons.end()) return i->second;
     Monitor m;
-    m.id = id, m.name = L"알 수 없는 모니터", m.full = m.work = {0, 0, 1920, 1080};
+    if (i != l.mons.end()) m = i->second;
+    else m.name = L"알 수 없는 모니터", m.full = m.work = {0, 0, 1920, 1080};
+    m.id = id, nameMon(m);
     return m;
 }
 std::optional<Rect> Engine::target(const Layout& l, const Area& a) const {

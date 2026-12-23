@@ -431,6 +431,32 @@ static void minimized() {
     CHECK(deserialize("{\"version\":1,\"layouts\":[{\"minimized\":[{},{\"program\":\"a.exe\"}]},{\"minimized\":5}]}", s, b2) == LoadResult::Ok && b2.presets[0].mins.size() == 1 && b2.presets[1].mins.empty());
     CHECK(serialize(s, Env{}.b).find("minimized") == std::string::npos);  // 쓰지 않으면 저장 파일도 그대로
 }
+static void nicknames() {
+    Env v;
+    v.tpl(L"lg", 0), v.tpl(L"aoc", 1);
+    auto& d = v.b.draft;
+    v.e.setNick(d, L"lg", L"왼쪽");
+    CHECK(v.e.mon(L"lg")->name == L"왼쪽" && v.e.mon(L"lg")->real == L"LG" && v.e.mon(L"aoc")->name == L"AOC" && v.e.where(*v.e.win(K(1))).find(L"왼쪽, ") == 0);
+    v.e.refresh(), CHECK(v.e.mon(L"lg")->name == L"왼쪽" && v.e.mon(L"lg")->real == L"LG");
+    // 다른 모니터와 같은 이름은 거절. 자기 이름과 빈 이름은 허용
+    CHECK(!v.e.nickError(d, L"aoc", L"왼쪽").empty() && !v.e.nickError(d, L"lg", L"aoc").empty() && v.e.nickError(d, L"lg", L"왼쪽").empty() && v.e.nickError(d, L"lg", L"").empty() && v.e.nickError(d, L"aoc", L"왼쪽 위").empty());
+    CHECK(!v.e.nickError(d, L"aoc", L"lg").empty());  // 닉네임을 쓰는 모니터의 원래 이름도 거절
+    // 저장 파일에는 장치 이름과 닉네임을 따로 기록
+    v.b.save(v.e);
+    Settings s, s2;
+    CHECK(serialize(s, v.b).find("monitorNames") == std::string::npos && serialize(s, v.b).find(utf8(L"왼쪽")) == std::string::npos);
+    s.nicks = v.e.nicks;
+    Book b2;
+    const std::string t = serialize(s, v.b);
+    CHECK(deserialize(t, s2, b2) == LoadResult::Ok && s2.nicks == s.nicks && serialize(s2, b2) == t && !v.b.dirty());
+    // 분리된 모니터에도 적용하고, 지우면 장치 이름으로 복귀
+    v.os.m.erase(v.os.m.begin()), v.e.refresh();
+    CHECK(v.e.monInfo(d, L"lg").name == L"왼쪽" && !v.e.nickError(d, L"aoc", L"왼쪽").empty());
+    CHECK(v.e.apply(d, {}, {}, true).notes[0].text.find(L"왼쪽 모니터") == 0);
+    v.e.setNick(d, L"lg", L""), CHECK(v.e.monInfo(d, L"lg").name == L"LG" && v.e.nicks.empty());
+    v.e.setNick(d, L"aoc", L"AOC"), CHECK(v.e.nicks.empty());
+    CHECK(deserialize("{\"version\":1,\"settings\":{\"monitorNames\":[{},5,{\"id\":\"a\"},{\"id\":\"b\",\"name\":\"" + std::string(99, 'x') + "\"}]}}", s2, b2) == LoadResult::Ok && s2.nicks.size() == 1 && s2.nicks[L"b"].size() == kNickMax);
+}
 static void paths() {
     CHECK(pathTail(L"C:\\a\\build\\Release", 2) == L"...build\\Release" && pathTail(L"C:\\a\\build\\Release\\", 1) == L"...Release");
     CHECK(pathTail(L"C:\\Users\\나", 2) == L"...Users\\나" && pathTail(L"C:\\Users", 2) == L"C:\\Users" && pathTail(L"C:\\", 2) == L"C:\\" && pathTail(L"C:\\", 1) == L"C:\\");
@@ -486,6 +512,6 @@ static void session() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session(), minimized();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session(), minimized(), nicknames();
     return report("core");
 }

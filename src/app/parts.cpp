@@ -64,7 +64,9 @@ void drawWinIcon(Surface& u, const Window& w, R r) { u.appIcon(w.exePath, w.appI
 void drawMonitor(Surface& u, const MapView& v, const Monitor& m, bool on, bool showSize) {
     R r = v.at(m.full);
     wstring extra = !on ? L"연결 안 됨" : showSize && r.w > 172 ? std::to_wstring(m.full.w) + L" × " + std::to_wstring(m.full.h) : L"";
-    float w = std::min(u.width(m.name, fSmall), r.w), x = r.x + w + 6;
+    const float ew = extra.empty() ? 0 : u.width(extra, fSmall);
+    float w = std::min(u.width(m.name, fSmall), on ? r.w : std::max(40.f, r.w - ew - 6)), x = r.x + w + 6;
+    if (on && x + ew > r.r() + 40) extra.clear();  // 이름이 길면 크기는 생략
     u.text(m.name, {r.x, r.y - 26, w, 18}, fSmall, T.onBrand);
     if (!extra.empty()) u.text(extra, {x, r.y - 26, std::max(0.f, r.r() - x + 40), 18}, fSmall, T.onBrand2);
     if (!on) return u.frame({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, {0x6b9a9d}, 1.5f, 3, true);

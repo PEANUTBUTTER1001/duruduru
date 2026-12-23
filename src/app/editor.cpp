@@ -94,7 +94,17 @@ LRESULT Editor::onMessage(UINT m, WPARAM w, LPARAM l) {
             closeEdit(true);
             const wstring h = idAt(p);  // 그림 위에 겹친 안내나 버튼은 제외
             int id = h == L"canvas" || h.rfind(L"ar", 0) == 0 || (h[0] == L'h' && h.size() < 4) ? areaAt(p) : 0;
-            if (!id) return 0;
+            if (!id) {  // 모니터 이름이나 빈 자리
+                wstring mon = h.rfind(L"mon:", 0) == 0 ? h.substr(4) : L"";
+                if (h == L"canvas")
+                    for (auto& i : cv_.ids)
+                        if (cv_.at(cv_.mons[i].full).has(p)) mon = i;
+                if (mon.empty()) return 0;
+                std::vector<MenuItem> v{{L"모니터 이름 바꾸기", "pen", [mon] { g_app->askMonName(mon); }}};
+                if (g_app->engine.nicks.contains(mon)) v.push_back({L"원래 이름으로 되돌리기", "undo", [mon] { g_app->renameMon(mon, L""); }});
+                menu({p.x, p.y, 0, 0}, v);
+                return 0;
+            }
             if (g_app->sel != id) g_app->sel = id, g_app->cond = 0, g_app->fieldMsg.clear();
             focus(L"canvas"), redraw();
             areaMenu(id, {p.x, p.y, 0, 0});
@@ -491,7 +501,7 @@ void Editor::plan(R r) {
         for (auto& m : A.engine.mons)
             if ((A.view == L"all" || A.view == m.id) && std::none_of(A.draft().areas.begin(), A.draft().areas.end(), [&](auto& a) { return a.mon == m.id; })) {
                 float h = m.full.w > m.full.h ? 26.f : 36.f, tw = std::round(h * m.full.w / m.full.h) + 12;
-                float w = width(m.name, fSmall) + 10 + templatesFor(m).size() * (tw + 6);
+                float w = std::min(160.f, width(m.name, fSmall)) + 10 + templatesFor(m).size() * (tw + 6);
                 bare.push_back({&m, w}), total += w + 26;
             }
     float bh = 0;
@@ -505,7 +515,7 @@ void Editor::plan(R r) {
         float tx = b.x + (b.w - total + 26) / 2;
         for (auto& k : bare) {
             if (stack) tx = b.x + std::max(8.f, (b.w - k.w) / 2);
-            float nw = width(k.m->name, fSmall);
+            float nw = std::min(160.f, width(k.m->name, fSmall));
             text(k.m->name, {tx, ty, nw, 48}, fSmall, T.onBrand2);
             float px = tx + nw + 10, h = k.m->full.w > k.m->full.h ? 26.f : 36.f, w = std::round(h * k.m->full.w / k.m->full.h);
             auto& ts = templatesFor(*k.m);
@@ -659,7 +669,13 @@ void Editor::canvas(R r) {
     o.cursor = A.draw ? IDC_CROSS : nullptr, o.down = [this](Pt p) { downOnCanvas(p); }, o.noRing = true;
     hit(L"canvas", r, nullptr, o);
     auto shows = [&](const wstring& id) { return std::find(cv_.ids.begin(), cv_.ids.end(), id) != cv_.ids.end(); };
-    for (auto& id : cv_.ids) drawMonitor(*this, cv_, cv_.mons[id], A.engine.on(id), true);
+    for (auto& id : cv_.ids) {
+        const Monitor& m = cv_.mons[id];
+        const R f = cv_.at(m.full), t{f.x - 5, f.y - 29, std::min(width(m.name, fSmall), f.w) + 10, 24};
+        if (hot(t) && !A.draw && !dragging()) fill(t, T.white.alpha(.16f), 5);
+        drawMonitor(*this, cv_, m, A.engine.on(id), true);
+        if (!A.draw) hit(L"mon:" + id, t, [id] { g_app->askMonName(id); }, {L"눌러서 이름 바꾸기"});
+    }
     auto place = [&](const Area& a) {
         Rect w = cv_.work(a.mon);
         return cv_.at({w.x + a.r.x, w.y + a.r.y, a.r.w, a.r.h});
@@ -1232,12 +1248,13 @@ void Editor::dialog(R all) {
             wstring v = A.dlg.value;
             while (!v.empty() && std::iswspace(v.back())) v.pop_back();
             while (!v.empty() && std::iswspace(v.front())) v.erase(0, 1);
-            if (v.empty()) { A.dlg.err = L"이름을 입력하세요."; return; }
+            A.dlg.err = A.dlg.check ? A.dlg.check(v) : v.empty() ? L"이름을 입력하세요." : L"";
+            if (!A.dlg.err.empty()) return;
             auto f = A.dlg.ok;
             A.dlg = {}, f(v), A.redraw();
         };
         Field f;
-        f.max = 40, f.change = [](const wstring& s) { g_app->dlg.value = s; }, f.enter = ok;
+        f.max = d.max, f.hint = d.hint, f.change = [](const wstring& s) { g_app->dlg.value = s; }, f.enter = ok;
         field(L"d:name", {x, y, in, 32}, d.value, f);
         err(y + 38);
         ft = {{L"취소", Btn::Normal, close, true}, {L"확인", Btn::Primary, ok, true}};
@@ -1352,15 +1369,15 @@ void Editor::dialog(R all) {
 void Editor::settings(R b) {
     App& A = *g_app;
     Dialog& d = A.dlg;
-    static const struct { const char* g; const wchar_t* t; } tabs[] = {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}};
+    static const struct { const char* g; const wchar_t* t; } tabs[] = {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}};
     float top = b.y + 54, bot = b.b() - 62;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         R t{b.x + 10, top + 6 + i * 36, 152, 34};
         if (d.tab == i) fill(t, T.panel2, 6);
         else if (hot(t)) fill(t, T.hover, 6);
         glyph(tabs[i].g, t.x + 12, t.y + 9, 16, T.ink);
         text(tabs[i].t, {t.x + 37, t.y, t.w - 40, t.h}, {13, d.tab == i ? 600 : 400}, T.ink);
-        hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i; });
+        hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i, g_app->dlg.err.clear(); });
     }
     line({b.x + 172, top}, {b.x + 172, bot}, T.line);
     R box{b.x + 173, top, b.w - 175, bot - top};
@@ -1371,6 +1388,29 @@ void Editor::settings(R b) {
             if (k.id[0] == (d.tab ? L'p' : L'c')) y += keyRow(k, x, y, w), any = true;
         if (!d.tab) button(L"d:kreset", {x, y + 12, 168, 26}, L"기본 단축키로 되돌리기", Btn::Mini, [] { App& A = *g_app; A.stopCapture(), A.set.keys = Settings::defaults(), A.persist(), A.updateKeys(true); }), y += 50;
         else if (!any) text(L"레이아웃을 저장하면 바로 적용하는 단축키를 지정할 수 있습니다.", {x, y + 24, w, 44}, fBody, T.ink3, kCenter | kWrap), y += 80;
+    } else if (d.tab == 3) {
+        text(L"비워 두면 원래 이름으로 표시합니다.", {x, y + 8, w, 20}, fSmall, T.ink3), y += 36;
+        for (auto& id : A.viewable()) {
+            const Monitor m = A.engine.monInfo(A.draft(), id);
+            const bool bad = d.mon == id && !d.err.empty();
+            const float fw = std::min(210.f, w * .5f);
+            line({x, y}, {x + w, y}, T.line);
+            text(m.real, {x, y + 7, w - fw - 14, 20}, fBody, T.ink);
+            text(size(m.full.w, m.full.h) + (A.engine.on(id) ? L"" : L", 연결 안 됨"), {x, y + 27, w - fw - 14, 18}, fSmall, T.ink3);
+            Field f;
+            f.hint = m.real, f.max = kNickMax;
+            f.commit = [id](const wstring& t0) {
+                wstring t = t0;
+                while (!t.empty() && std::iswspace(t.back())) t.pop_back();
+                while (!t.empty() && std::iswspace(t.front())) t.erase(0, 1);
+                App& A = *g_app;
+                const wstring e = A.renameMon(id, t);
+                if (A.dlg.type == Dialog::Settings) A.dlg.mon = id, A.dlg.err = e;
+            };
+            field(L"d:mn" + id, {x + w - fw, y + 10, fw, 32}, m.name == m.real ? L"" : m.name, f);
+            y += 52;
+            if (bad) text(d.err, {x, y - 2, w, 20}, fSmall, T.danger, kRight), y += 24;
+        }
     } else {
         text(L"닫기 버튼을 누르면", {x, y, w - 210, 50}, fBody, T.ink);
         combo(L"d:close", {x + w - 200, y + 9, 200, 32}, A.set.closeExits ? L"duruduru 종료" : L"숨기고 계속 실행", [] {
@@ -1392,7 +1432,12 @@ void Editor::settings(R b) {
         y += 51;
     }
     endScroll(y - y0);
-    button(L"d:done", {b.r() - 22 - 62, b.b() - 48, 62, 32}, L"완료", Btn::Primary, [] { g_app->stopCapture(), g_app->dlg = {}; });
+    button(L"d:done", {b.r() - 22 - 62, b.b() - 48, 62, 32}, L"완료", Btn::Primary, [] {
+        App& A = *g_app;
+        A.stopCapture();
+        if (A.dlg.tab == 3 && !A.dlg.err.empty()) return A.dlg.err.clear();  // 저장하지 못한 이름을 알아볼 수 있게 한 번은 유지
+        A.dlg = {};
+    });
 }
 
 }  // namespace dd

@@ -37,6 +37,7 @@ struct Monitor {
     Rect full, work;  // 가상 화면 좌표, 실제 픽셀
     unsigned dpi = 96;
     bool primary = false;
+    std::wstring real;  // 장치 이름. name은 닉네임이 있으면 닉네임
     bool operator==(const Monitor&) const = default;
 };
 

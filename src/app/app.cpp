@@ -107,7 +107,7 @@ bool App::start(bool toTray, bool takeover) {
     for (UINT m : {kShowMsg, taskbarMsg_, kTrayMsg, (UINT)WM_CLOSE}) ChangeWindowMessageFilterEx(ctl, m, MSGFLT_ALLOW, nullptr);
     engine.refresh();
     loadFile();
-    engine.histMax = set.hist;
+    engine.histMax = set.hist, engine.nicks = set.nicks;
     int at = 0;
     if (takeover) {
         const wstring f = dir_ + L"\\session.json";
@@ -290,6 +290,27 @@ std::vector<wstring> App::viewable() {
     for (auto& m : engine.mons) v.push_back(m.id);
     for (auto& m : engine.missing(draft())) v.push_back(m);
     return v;
+}
+wstring App::renameMon(const wstring& id, const wstring& nick) {
+    wstring e = engine.nickError(draft(), id, nick);
+    if (!e.empty()) return e;
+    const wstring old = engine.monInfo(draft(), id).name;
+    engine.setNick(draft(), id, nick);
+    if (engine.nicks != set.nicks) set.nicks = engine.nicks, persist();
+    if (const wstring now = engine.monInfo(draft(), id).name; now != old) say(L"모니터를 ‘" + now + L"’ 이름으로 표시합니다.");
+    redraw();
+    return L"";
+}
+void App::askMonName(const wstring& id) {
+    const Monitor m = engine.monInfo(draft(), id);
+    dlg = {};
+    dlg.type = Dialog::Name, dlg.title = L"모니터 이름 바꾸기", dlg.max = kNickMax;
+    if (m.name != m.real) dlg.value = m.name;
+    dlg.hint = m.real;
+    dlg.check = [this, id](const wstring& s) { return engine.nickError(draft(), id, s); };
+    dlg.ok = [this, id](const wstring& s) { renameMon(id, s); };
+    if (editor) editor->focus(L"d:name");
+    redraw();
 }
 const Window* App::sample(const wstring& exe) const {
     for (auto& w : engine.wins)
