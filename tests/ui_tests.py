@@ -91,6 +91,12 @@ def menu(i):
 def data(): return json.load(open(DATA, encoding='utf-8'))
 def vis(h): r = W.RECT(); C.WinDLL('dwmapi').DwmGetWindowAttribute(W.HWND(h), 9, C.byref(r), 16); return r.left, r.top, r.right, r.bottom
 def start(*a): return subprocess.Popen([os.path.join(B, 'duruduru_uitest.exe'), *a], env=ENV)
+class Other:
+    """다시 실행된 시험용 앱. 직접 시작한 프로세스가 아니므로 번호로 다룸"""
+    def __init__(s, h): p = W.DWORD(); U.GetWindowThreadProcessId(h, C.byref(p)); s.pid = p.value; s.k = C.WinDLL('kernel32'); s.k.OpenProcess.restype = W.HANDLE; s.p = W.HANDLE(s.k.OpenProcess(0x100001, False, s.pid))
+    def poll(s): return None if s.k.WaitForSingleObject(s.p, 0) else 0
+    def kill(s): s.k.TerminateProcess(s.p, 0)
+    def wait(s): s.k.WaitForSingleObject(s.p, 5000)
 
 kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '55'])
 time.sleep(.6)
@@ -196,6 +202,17 @@ try:
     r1 = vis(mh); e.click('apply'); time.sleep(.1); check('맞춘 뒤 그대로 배치', vis(mh) == r1 and not e.has('영역보다')); e.click('restore'); time.sleep(.05)
     while 'restore' in e.load().H and vis(mh) != old[hs.index(mh)]: e.click('restore'); time.sleep(.05)
     app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 관리자 권한 창 안내에서 바로 전환. 권한 확인 창 대신 일반 실행으로 대체
+    ENV.update(DD_TEST_LOCKED=str(mh), DD_TEST_VERB='no-such-verb'); app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[-1]) if not e.has('관리자 권한으로 실행 중') else None
+    check('관리자 안내 버튼', e.has('관리자 권한으로 실행 중') and 'elevate' in e.H and 'grow' not in e.H, e.T); e.shot('35-elevate'); was = e.load().T
+    U.SetWindowPos(e.h, None, 0, 0, 940, 560, 0x16); time.sleep(.05); check('좁은 창의 버튼', e.has('권한 전환'), e.T); e.shot('36-elevate-small')
+    e.click('elevate'); t = wait(lambda: find(TS)); check('실행 실패 안내', t and View(TS, t).has('실행하지 못했습니다') and app.poll() is None and not os.path.exists(os.path.join(DIR, 'session.json')))
+    app.kill(); app.wait(); ENV['DD_TEST_VERB'] = ''; app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[-1]) if not e.has('관리자 권한으로 실행 중') else None; check('전환할 수 없으면 버튼 없음', e.has('관리자 권한으로 실행 중') and 'elevate' not in e.H)
+    app.kill(); app.wait(); ENV['DD_TEST_VERB'] = 'open'; app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); e.click(e.ids('sel')[-1]) if not e.has('관리자 권한으로 실행 중') else None; areas = len(e.ids('ar')); saved = open(DATA, encoding='utf-8').read()
+    e.click('elevate'); check('기존 앱 종료', wait(lambda: app.poll() is not None)); h = wait(lambda: U.FindWindowW(ED, None) if U.IsWindowVisible(U.FindWindowW(ED, None)) else None); check('다시 실행됨', bool(h))
+    app = Other(h); e = View(ED); check('이어받기', len(e.ids('ar')) == areas and not e.has('관리자 권한으로 실행 중') and e.has('dd 최소 크기') and not e.has('저장됨'), e.T); check('임시 파일 정리', not os.path.exists(os.path.join(DIR, 'session.json')) and open(DATA, encoding='utf-8').read() == saved); e.shot('37-elevated')
+    x = start(); check('두 번 실행되지 않음', wait(lambda: x.poll() is not None) and app.poll() is None)
+    send(find(CT, False), 0x10); check('저장 확인 후 종료 요청', wait(lambda: e.has('변경한 내용을 저장할까요'))); app.kill(); app.wait(); [ENV.pop(k) for k in ('DD_TEST_LOCKED', 'DD_TEST_VERB')]; open(DATA, 'w', encoding='utf-8').write(keep)
     # 연결되지 않은 모니터의 영역
     d = data(); keep = open(DATA, encoding='utf-8').read()
     for l in d['layouts']:

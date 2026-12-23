@@ -24,6 +24,7 @@ public:
 
     // 이 조건을 만족하는 창만 다룸. 자동 검증에서 사용자의 창을 건드리지 않기 위한 용도
     std::function<bool(HWND)> only;
+    std::function<bool(HWND)> locked;  // 관리자 권한 창으로 볼 창. 자동 검증용
 
 private:
     struct AppInfo { std::wstring exe, path, program; };

@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -51,9 +52,28 @@ wstring keyText(Hotkey k) {
 // ---- 시작과 저장 ----
 static LRESULT CALLBACK ctlProc(HWND h, UINT m, WPARAM w, LPARAM l) { return g_app ? g_app->control(h, m, w, l) : DefWindowProcW(h, m, w, l); }
 
-bool App::start(bool toTray) {
-    CreateMutexW(nullptr, FALSE, L"Local\\" DD_ID L".single");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+// 이미 실행 중이면 false. 관리자 권한으로 실행한 duruduru도 일반 권한에서 찾을 수 있게 만듦
+static bool claimSingle() {
+    SECURITY_ATTRIBUTES a{sizeof a};
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)S:(ML;;NW;;;ME)", SDDL_REVISION_1, &a.lpSecurityDescriptor, nullptr);
+    HANDLE m = CreateMutexW(a.lpSecurityDescriptor ? &a : nullptr, FALSE, L"Local\\" DD_ID L".single");
+    const DWORD e = GetLastError();
+    LocalFree(a.lpSecurityDescriptor);
+    if (e != ERROR_ALREADY_EXISTS && e != ERROR_ACCESS_DENIED) return true;
+    if (m) CloseHandle(m);
+    return false;
+}
+static bool writeFile(const wstring& f, const std::string& s) {
+    HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD n = 0;
+    bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, s.data(), (DWORD)s.size(), &n, nullptr) && n == s.size() && FlushFileBuffers(h);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return ok;
+}
+bool App::start(bool toTray, bool takeover) {
+    bool mine = claimSingle();
+    for (int i = 0; !mine && takeover && i < 200; ++i) Sleep(50), mine = claimSingle();
+    if (!mine) {
         for (int i = 0; i < 40; ++i, Sleep(50))
             if (HWND h = FindWindowW(DD_ID L".control", nullptr)) {
                 DWORD pid = 0;
@@ -71,6 +91,7 @@ bool App::start(bool toTray) {
     if (dir_.empty()) return false;
     DWORD only = (DWORD)_wtoi(env(L"DD_TEST_PID").c_str());
     os.only = [only](HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p == only; };
+    if (HWND x = (HWND)(UINT_PTR)_wtoi(env(L"DD_TEST_LOCKED").c_str()); x && !takeover) os.locked = [x](HWND h) { return h == x; };
 #else
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) dir_ = wstring(p) + L"\\duruduru";
@@ -81,12 +102,25 @@ bool App::start(bool toTray) {
     RegisterClassW(&c);
     ctl = CreateWindowExW(WS_EX_TOOLWINDOW, c.lpszClassName, L"duruduru", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr);
     if (!ctl) return false;
-    ChangeWindowMessageFilterEx(ctl, kShowMsg, MSGFLT_ALLOW, nullptr);
     taskbarMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    // 관리자 권한으로 실행해도 다시 열기, 작업 표시줄, 설치 프로그램의 종료 요청을 받음
+    for (UINT m : {kShowMsg, taskbarMsg_, kTrayMsg, (UINT)WM_CLOSE}) ChangeWindowMessageFilterEx(ctl, m, MSGFLT_ALLOW, nullptr);
     engine.refresh();
     loadFile();
     engine.histMax = set.hist;
+    int at = 0;
+    if (takeover) {
+        const wstring f = dir_ + L"\\session.json";
+        HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            std::string s(std::min<DWORD>(GetFileSize(h, nullptr), 16 << 20), 0);
+            DWORD n = 0;
+            if (ReadFile(h, s.data(), (DWORD)s.size(), &n, nullptr) && n == s.size()) restoreSession(s, book, engine, at);
+            CloseHandle(h);
+        }
+    }
     clearView();
+    if (at) sel = at;
     tray(NIM_ADD);
     updateKeys(true);
     if (!toTray) showEditor();
@@ -132,11 +166,7 @@ bool App::persist() {
     SHCreateDirectoryExW(nullptr, dir_.c_str(), nullptr);
     wstring f = dir_ + L"\\data.json", t = f + L".tmp";
     std::string s = serialize(set, book);
-    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    DWORD n = 0;
-    bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, s.data(), (DWORD)s.size(), &n, nullptr) && n == s.size() && FlushFileBuffers(h);
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    ok = ok && MoveFileExW(t.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    bool ok = writeFile(t, s) && MoveFileExW(t.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) toast(L"저장하지 못했습니다", L"디스크 공간과 폴더 권한을 확인한 뒤 다시 저장하세요.");
     return ok;
 }
@@ -154,6 +184,48 @@ void App::setAutoStart(bool on) {
         e = RegSetKeyValueW(HKEY_CURRENT_USER, kRun, DD_ID, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2);
     } else e = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, DD_ID);
     if (e != ERROR_SUCCESS) toast(L"자동 실행을 바꾸지 못했습니다", L"Windows 설정에서 시작 프로그램을 확인하세요.");
+}
+
+// 같은 계정에서 관리자 권한으로 바꿀 수 있는 경우만. 표준 사용자는 다른 계정으로 실행되어 레이아웃이 이어지지 않음
+bool App::canElevate() const {
+#ifdef DD_TEST_HOOKS
+    return !env(L"DD_TEST_VERB").empty();
+#else
+    HANDLE t = nullptr;
+    TOKEN_ELEVATION_TYPE e = TokenElevationTypeDefault;
+    DWORD n = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return false;
+    GetTokenInformation(t, TokenElevationType, &e, sizeof e, &n);
+    CloseHandle(t);
+    return e == TokenElevationTypeLimited;
+#endif
+}
+void App::elevate() {
+    if (elevating_ || exiting_) return;
+    elevating_ = true;  // 권한 확인 창이 떠 있는 동안 다시 누르는 경우 무시
+    stopCapture();
+    if (editor) editor->closeEdit(true);
+    SHCreateDirectoryExW(nullptr, dir_.c_str(), nullptr);
+    const wstring f = dir_ + L"\\session.json";
+    bool ok = writeFile(f, sessionText(book, engine, sel)), cancel = false;
+    if (ok) {
+        wchar_t p[1024];
+        GetModuleFileNameW(nullptr, p, 1024);
+        SHELLEXECUTEINFOW x{sizeof x};
+        x.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        x.hwnd = editor ? editor->hwnd() : nullptr;
+        x.lpVerb = L"runas", x.lpFile = p, x.lpParameters = L"--takeover", x.nShow = SW_SHOWNORMAL;
+#ifdef DD_TEST_HOOKS
+        const wstring verb = env(L"DD_TEST_VERB");
+        x.lpVerb = verb.c_str();
+#endif
+        ok = ShellExecuteExW(&x);
+        cancel = !ok && GetLastError() == ERROR_CANCELLED;
+    }
+    elevating_ = false;
+    if (ok) { exiting_ = true, tray(NIM_DELETE), PostQuitMessage(0); return; }  // 새로 실행된 duruduru가 이어받음
+    DeleteFileW(f.c_str());
+    if (!cancel) toast(L"관리자 권한으로 실행하지 못했습니다", L"duruduru를 종료한 뒤 실행 파일을 마우스 오른쪽 버튼으로 눌러 관리자 권한으로 실행하세요.");
 }
 
 // ---- 창 표시 ----

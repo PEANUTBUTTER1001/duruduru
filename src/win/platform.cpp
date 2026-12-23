@@ -302,6 +302,7 @@ SizeLimit WinPlatform::limits(const Window& w) {
     SizeLimit none;
     none.failed = true;
     if (!alive(w.key) || IsHungAppWindow(h)) return none;
+    if (locked && locked(h)) { none.failed = false, none.denied = true; return none; }
     MINMAXINFO mm{};
     DWORD_PTR res = 0;
     SetLastError(0);

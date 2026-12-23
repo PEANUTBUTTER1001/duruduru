@@ -62,7 +62,9 @@ public:
     Dialog dlg;
     std::wstring capId, capErr;  // 단축키 입력 중인 항목
 
-    bool start(bool toTray);
+    bool start(bool toTray, bool takeover);  // takeover: 실행 중인 duruduru가 끝나기를 기다렸다가 이어받음
+    bool canElevate() const;
+    void elevate();  // 관리자 권한으로 다시 실행
     void showEditor();
     void hideEditor();
     void closeEditor();
@@ -126,7 +128,7 @@ private:
     void trayMenu(POINT p);
     void clearView();
     std::wstring dir_;
-    bool readOnly_ = false, exiting_ = false;
+    bool readOnly_ = false, exiting_ = false, elevating_ = false;
     std::set<WinKey> toldBig_;  // 영역보다 크다고 이미 알린 창
     std::set<std::wstring> failed_;
     std::map<int, std::wstring> keyIds_;  // 등록 번호 → 항목
