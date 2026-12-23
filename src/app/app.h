@@ -169,12 +169,15 @@ protected:
 
 private:
     void topBar(R r);
+    void divider(const wchar_t* id, float x, bool left, float listW, float areaW);
     void windowList(R r);
     void plan(R r);
     void canvas(R r);
     void areaPanel(R r);
     void detail(R r, float& y, Area& a);
     void snackBar(R body, bool tpls);
+    int areaAt(Pt p) const;  // 그림에서 이 위치의 영역. 없으면 0
+    void areaMenu(int id, R at);
     float sizeBar(const Area& a, R r, bool draw);  // 창이 영역보다 큰 경우의 안내. 높이 반환
     void dialog(R all);
     void settings(R d);
@@ -193,7 +196,7 @@ private:
     R canvas_, caption_;
     std::vector<float> gx_, gy_;  // 맞춤 안내선(모니터 좌표)
     std::optional<std::pair<std::wstring, Rect>> drawing_;
-    std::wstring ghost_;
+    std::wstring ghost_, sizing_;  // sizing_: 끌고 있는 칸 경계
     std::vector<std::pair<int, R>> drops_;
     int drop_ = 0;
     bool freeze_ = false, limit_ = false;  // limit_: 창의 최소 크기까지 줄인 상태

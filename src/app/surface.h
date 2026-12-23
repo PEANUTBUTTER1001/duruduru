@@ -87,6 +87,7 @@ public:
     void startDrag(std::function<void(Pt, bool alt)> move, std::function<void(Pt, bool cancel)> end);
     bool dragging() const { return (bool)dragMove_; }
     Pt mouse() const { return mouse_; }
+    std::wstring idAt(Pt p) const { auto h = at(p); return h ? h->id : L""; }
     void menu(R anchor, std::vector<MenuItem> items, float minW = 0);
     POINT toScreen(Pt p) const;
 

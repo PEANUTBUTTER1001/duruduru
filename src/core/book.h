@@ -11,6 +11,7 @@ struct Settings {
     bool closeExits = false;  // 닫기 버튼으로 종료
     int hist = 10;
     bool trayTold = false;    // 트레이 상주 안내를 이미 표시함
+    int listW = 276, areaW = 316;  // 편집 화면의 '열린 창'과 '영역' 칸 너비
     static std::array<Hotkey, kCmdCount> defaults();
 };
 
