@@ -98,7 +98,7 @@ class Other:
     def kill(s): s.k.TerminateProcess(s.p, 0)
     def wait(s): s.k.WaitForSingleObject(s.p, 5000)
 
-kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '100'])
+kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '110'])
 time.sleep(.6)
 ENV = {**os.environ, 'DD_TEST_DIR': DIR, 'DD_TEST_PID': str(kid.pid), 'DD_THEME': THEME}
 app = start(); fg = U.GetForegroundWindow()
@@ -241,9 +241,17 @@ try:
     # 저장한 최소화 칸의 자동 연결. 맞는 창이 하나면 바로, 여러 개면 고르기
     l['minimized'] = [{'program': 'win_tests.exe', 'keyword': '최소', 'auto': True}]; l['areas'] = []; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); check('자리 표시', len(e.ids('mc')) == 1 and e.has('자리')); e.click('apply'); check('자동 연결 후 최소화', e.has('창 1개를 최소화했습니다'), e.T); e.click('s:undo'); app.kill(); app.wait()
     l['minimized'][0]['keyword'] = ''; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); e.click('apply'); check('여러 개면 고르기', e.has('배치할 창을 선택하세요') and e.has('최소화할 ') and not any(U.IsIconic(h) for h in hs3)); e.shot('53-min-match'); e.key(27); hot(1); q = wait(lambda: find(QK)); check('단축키는 빠른 배치로 고르기', bool(q)); 
-    if q: q = View(QK); q.shot('54-min-quick'); q.key(0xBD); check('키로 최소화 넣기', q.has('창 1개 배치')); q.shot('55-min-quick-set'); q.key(38); q.click('cmin'); check('다시 누르면 빼기', not q.has('창 1개 배치')); q.click('cmin'); q.click('ok'); check('빠른 배치로 최소화', wait(lambda: sum(bool(U.IsIconic(int(k[1:]))) for k in ws) == 1)); hot(2)
+    if q: q = View(QK); q.shot('54-min-quick'); q.key(0xBD); check('키로 최소화 넣기', q.has('창 1개 배치')); q.shot('55-min-quick-set'); q.click([k for k in q.ids('o') if k[1:].isdigit()][0]); check('빼기', not q.has('창 1개 배치')); q.click('cmin'); q.click('ok'); check('빠른 배치로 최소화', wait(lambda: sum(bool(U.IsIconic(int(k[1:]))) for k in ws) == 1)); hot(2)
     app.kill(); app.wait(); [U.ShowWindow(W.HWND(int(k[1:])), 4) for k in ws if U.IsIconic(int(k[1:]))]
     d = json.loads(keep); l = d['layouts'][d['current']]; l['minimized'] = [{'program': f'long-program-name-{i}.exe', 'keyword': '', 'auto': True} for i in range(8)]; json.dump(d, open(DATA, 'w', encoding='utf-8'), ensure_ascii=False); app = start(); e = View(ED); U.SetWindowPos(W.HWND(e.h), None, 0, 0, 940, 620, 0x16); time.sleep(.2); check('넘치는 창은 개수로 표시', 0 < len(e.ids('mc')) < 8 and any(t.startswith('외 ') for t in e.T), e.ids('mc')); e.shot('56-min-many'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
+    # 모니터 닉네임: 이름 클릭, 우클릭, 설정, 중복 거절, 다시 실행, 원래 이름
+    app = start(); e = View(ED); ms = e.ids('mon:'); base = [l['name'] for l in json.loads(keep)['layouts'][json.loads(keep)['current']]['monitors']]; check('모니터 이름 영역', len(ms) >= 1, ms); saved0 = e.has('저장됨')
+    e.click(ms[0]); check('이름 입력 창', e.has('모니터 이름 바꾸기')); e.shot('57-nick-dialog'); e.type('d:name', '  왼쪽 큰 화면 '); check('닉네임 표시', e.has('왼쪽 큰 화면') and not e.has('모니터 이름 바꾸기') and e.has('저장됨') == saved0, e.T); check('닉네임 저장', data()['settings']['monitorNames'] == [{'id': ms[0][4:], 'name': '왼쪽 큰 화면'}] and all(m['name'] in base for l in data()['layouts'] for m in l['monitors'] if m['id'] == ms[0][4:]), data()['settings']); e.shot('58-nick')
+    if len(ms) > 1:
+        e.click(ms[1]); e.type('d:name', '왼쪽 큰 화면'); check('중복 이름 거절', e.has('다른 모니터에서 쓰고 있는 이름')); e.shot('59-nick-same'); e.key(27); e.key(27)
+        e.click('settings'); e.click('d:t3'); check('설정에서 표시', e.has('비워 두면 원래 이름')); e.shot('60-nick-settings'); e.type('d:mn' + ms[1][4:], '왼쪽 큰 화면'); check('설정에서도 중복 거절', e.has('다른 모니터에서 쓰고 있는 이름')); e.shot('61-nick-settings-err'); e.type('d:mn' + ms[1][4:], '세로'); check('설정에서 변경', len(data()['settings']['monitorNames']) == 2 and not e.has('쓰고 있는 이름')); e.click('d:done')
+    app.kill(); app.wait(); app = start(); e = View(ED); check('다시 실행해도 닉네임 유지', e.has('왼쪽 큰 화면')); hot(4); q = View(QK); check('빠른 배치에도 닉네임', q.has('왼쪽 큰 화면') or q.has('세로'), q.T); hot(4)
+    r = e.load().H[ms[0]]; right((r[0] + r[2] // 2, r[1] + r[3] // 2)); View(MN).shot('62-nick-menu'); menu(1); check('원래 이름으로', not e.has('왼쪽 큰 화면') and all(n['id'] != ms[0][4:] for n in data()['settings'].get('monitorNames', []))); e.click(ms[0]); e.type('d:name', '가' * 40); check('긴 이름 제한', max(len(n['name']) for n in data()['settings']['monitorNames']) == 30); U.SetWindowPos(W.HWND(e.h), None, 0, 0, 940, 620, 0x16); time.sleep(.2); e.shot('63-nick-long'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 넣은 프로그램만 한 번에 비우기
     app = start(); e = View(ED); e.type('find', '최소', False); e.click('p' + w[1:]); menu(0); a0 = {i: e.H[i][2:] for i in e.ids('ar')}; pos = vis(mh); check('초기화 전', e.has('win_tests 자리') and e.has('초기화') and 'reset' in e.H); e.shot('40-before-reset')
     e.click('reset'); e.load(); check('초기화', {i: e.H[i][2:] for i in e.ids('ar')} == a0 and e.has('모두 비웠습니다') and not e.has('win_tests 자리') and 'reset' not in e.H and vis(mh) == pos, e.T); e.shot('41-reset')

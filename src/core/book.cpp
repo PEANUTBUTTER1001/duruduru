@@ -129,6 +129,15 @@ std::string serialize(const Settings& s, const Book& b) {
     set.set("hotkeys", keys);
     set.set("closeExits", s.closeExits), set.set("history", s.hist), set.set("trayTold", s.trayTold);
     set.set("listWidth", s.listW), set.set("areaWidth", s.areaW);
+    if (!s.nicks.empty()) {
+        Json ns = Json::arr();
+        for (auto& [id, n] : s.nicks) {
+            Json jn = Json::obj();
+            jn.set("id", utf8(id)), jn.set("name", utf8(n));
+            ns.a.push_back(jn);
+        }
+        set.set("monitorNames", ns);
+    }
     int cur = -1;
     for (auto& l : b.presets) {
         if (l.id == b.draft.id) cur = (int)ls.a.size();
@@ -136,7 +145,7 @@ std::string serialize(const Settings& s, const Book& b) {
         jl.set("name", utf8(l.name)), jl.set("hotkey", key(l.hotkey));
         for (auto& [id, m] : l.mons) {
             Json jm = Json::obj();
-            jm.set("id", utf8(id)), jm.set("name", utf8(m.name)), jm.set("full", rect(m.full)), jm.set("work", rect(m.work)), jm.set("dpi", (int)m.dpi);
+            jm.set("id", utf8(id)), jm.set("name", utf8(m.real.empty() ? m.name : m.real)), jm.set("full", rect(m.full)), jm.set("work", rect(m.work)), jm.set("dpi", (int)m.dpi);
             ms.a.push_back(jm);
         }
         for (auto& a : l.areas) {
@@ -169,6 +178,8 @@ LoadResult deserialize(const std::string& text, Settings& s, Book& b) {
         if (keys[names[i]].type == Json::Obj) ns.keys[i] = key(keys[names[i]]);
     ns.closeExits = set["closeExits"].boolean(), ns.hist = std::clamp(set["history"].num(10), 1, 50), ns.trayTold = set["trayTold"].boolean();
     ns.listW = std::clamp(set["listWidth"].num(ns.listW), 100, 2000), ns.areaW = std::clamp(set["areaWidth"].num(ns.areaW), 100, 2000);
+    for (auto& jn : set["monitorNames"].a)
+        if (const wstring id = wide(jn["id"].s), n = wide(jn["name"].s).substr(0, kNickMax); !id.empty() && !n.empty()) ns.nicks[id] = n;
     Book nb;
     for (auto& jl : j["layouts"].a) {
         Layout l;

@@ -21,10 +21,12 @@ struct Snack {
 };
 struct Dialog {
     enum Type { None, Settings, Confirm, Name, AddNum, Pick, Match, Notes } type = None;
-    std::wstring title, body, value, err;
+    std::wstring title, body, value, err, hint;
     struct B { std::wstring text; Btn kind; Fn run; };
     std::vector<B> btns;
     std::function<void(const std::wstring&)> ok;
+    std::function<std::wstring(const std::wstring&)> check;  // 이름 입력 검사. 있으면 빈 이름도 허용
+    int max = 40;
     int tab = 0;
     // 수치로 추가
     std::wstring mon;
@@ -77,6 +79,8 @@ public:
     Layout& draft() { return book.draft; }
     Area* area(int id) { return book.draft.area(id); }
     std::vector<std::wstring> viewable();
+    std::wstring renameMon(const std::wstring& id, const std::wstring& nick);  // 바꾸지 못하면 이유
+    void askMonName(const std::wstring& id);
     Rect workOf(const std::wstring& mon) { return engine.monInfo(book.draft, mon).work; }
     std::wstring programName(const std::wstring& exe) const;
     const Window* sample(const std::wstring& exe) const;
