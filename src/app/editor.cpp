@@ -285,7 +285,7 @@ void Editor::topBar(R r) {
         e -= 46;
         R b{e, 0, 46, 51};
         bool h = hot(b);
-        if (h) fill(b, x2 ? Color{0xc42b1c} : T.press);
+        if (h) fill(b, x2 ? Color{0xc42b1c} : T.hover);
         glyph(g, b.x + 15, 18, 16, h && x2 ? T.white : T.ink2);
         HitOpt o;
         o.tip = tip, o.focus = false;
