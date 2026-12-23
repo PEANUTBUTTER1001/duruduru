@@ -294,6 +294,12 @@ try:
     app = Other(h); e = View(ED); check('이어받기', len(e.ids('ar')) == areas and not e.has('관리자 권한으로 실행 중') and e.has('dd 최소 크기') and not e.has('저장됨'), e.T); check('임시 파일 정리', not os.path.exists(os.path.join(DIR, 'session.json')) and open(DATA, encoding='utf-8').read() == saved); e.shot('37-elevated')
     x = start(); check('두 번 실행되지 않음', wait(lambda: x.poll() is not None) and app.poll() is None)
     send(find(CT, False), 0x10); check('저장 확인 후 종료 요청', wait(lambda: e.has('변경한 내용을 저장할까요'))); app.kill(); app.wait(); [ENV.pop(k) for k in ('DD_TEST_LOCKED', 'DD_TEST_VERB')]; open(DATA, 'w', encoding='utf-8').write(keep)
+    # Windows 종료: 저장하지 않은 변경이 있을 때만 막고 저장 여부를 물음
+    app = start(); e = View(ED); ct = find(CT, False); end = lambda how=0: send(ct, 0x11, 0, how); why = lambda: U.ShutdownBlockReasonQuery(W.HWND(e.h), None, C.byref(W.DWORD(0)))
+    check('변경이 없으면 종료 허용', end() == 1 and 'd:bg' not in e.load().H and not why())
+    e.click(e.ids('sel')[0]); e.click('amore'); menu(-1); k = len(e.ids('sel')); check('저장하지 않은 변경', 'save' in e.load().H); check('강제 종료는 허용', end(0x40000000) == 1 and 'd:bg' not in e.load().H)
+    e.click('w:x'); check('숨김', not find(ED)); check('종료를 막고 저장 확인', end() == 0 and bool(find(ED)) and e.has('변경한 내용을 저장할까요') and bool(why())); check('다시 요청해도 유지', end() == 0 and e.has('변경한 내용을 저장할까요')); e.shot('77-shutdown')
+    e.click('d:b2'); check('취소하면 편집 유지', app.poll() is None and len(e.ids('sel')) == k and 'save' in e.load().H); end(); e.click('d:b0'); check('저장 후 종료', wait(lambda: app.poll() is not None) is not None); app = start(); e = View(ED); check('종료 때 저장한 내용', len(e.ids('sel')) == k and 'save' not in e.H, (k, e.ids('sel'))); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     # 연결되지 않은 모니터의 영역
     d = data(); keep = open(DATA, encoding='utf-8').read()
     for l in d['layouts']:

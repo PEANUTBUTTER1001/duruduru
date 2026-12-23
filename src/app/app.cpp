@@ -271,6 +271,14 @@ void App::quit() {
     showEditor();
     guard(end);
 }
+bool App::canEndSession(LPARAM why) {
+    if (editor) editor->closeEdit(true), ShutdownBlockReasonDestroy(editor->hwnd());
+    if (exiting_ || why & ENDSESSION_CRITICAL || !book.dirty()) return true;  // 강제 종료는 막을 수 없음
+    quit();  // 숨긴 상태에서는 Windows가 종료를 미루지 않으므로 편집 창에 저장 확인을 표시
+    if (!editor) return true;
+    ShutdownBlockReasonCreate(editor->hwnd(), L"저장하지 않은 레이아웃이 있습니다.");
+    return false;
+}
 void App::refresh() {
     auto w = engine.wins;
     auto m = engine.mons;
@@ -815,6 +823,7 @@ LRESULT App::control(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (l && !wcscmp((const wchar_t*)l, L"ImmersiveColorSet")) { T = Theme::load(), redraw(); for (auto t : Toast::all) t->redraw(); }
             return 0;
         case WM_CLOSE: quit(); return 0;
+        case WM_QUERYENDSESSION: return canEndSession(l);
         case WM_ENDSESSION: if (w) tray(NIM_DELETE); return 0;
     }
     return DefWindowProcW(h, m, w, l);
