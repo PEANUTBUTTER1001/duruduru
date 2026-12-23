@@ -35,11 +35,11 @@ Theme Theme::load() {
     Theme t;
     t.dark = !light;
     if (light) {
-        t.ink = {0x14211f}, t.ink2 = {0x44534f}, t.ink3 = {0x5d6b67}, t.panel = {0xffffff}, t.panel2 = {0xf5f4f1}, t.hover = {0xeeece7}, t.press = {0xe2dfd8};
+        t.ink = {0x14211f}, t.ink2 = {0x44534f}, t.ink3 = {0x5d6b67}, t.panel = {0xffffff}, t.panel2 = {0xf5f6f8}, t.hover = {0xeef0f3}, t.press = {0xe1e4e9};
         t.line = {0xe4e1da}, t.line2 = {0xc4c0b6}, t.field = {0xffffff}, t.brand = {0x113f45}, t.brand2 = {0x1b5660}, t.brand3 = {0x0b2c31};
         t.warn = {0xfff1d6}, t.warnInk = {0x6b4300}, t.danger = {0xb3261e}, t.focus = {0x0f6fd6}, t.on = {0x1b5660}, t.loc = {0x1b5660}, t.snackBtn = {0xffb48f};
     } else {
-        t.ink = {0xedf1ef}, t.ink2 = {0xb7c1be}, t.ink3 = {0x96a29e}, t.panel = {0x1b1f20}, t.panel2 = {0x232829}, t.hover = {0x2b3132}, t.press = {0x374041};
+        t.ink = {0xedf1ef}, t.ink2 = {0xb7c1be}, t.ink3 = {0x96a29e}, t.panel = {0x1b1f20}, t.panel2 = {0x24272b}, t.hover = {0x2c2f35}, t.press = {0x3a3e46};
         t.line = {0x2f3637}, t.line2 = {0x4d5758}, t.field = {0x141718}, t.brand = {0x0d3238}, t.brand2 = {0x174a53}, t.brand3 = {0x08201f};
         t.warn = {0x3b2d10}, t.warnInk = {0xffd892}, t.danger = {0xff9a90}, t.focus = {0x7db8ff}, t.on = {0x3f97a1}, t.loc = {0x6fb6bd}, t.snackBtn = {0xa33f0c};
     }

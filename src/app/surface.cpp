@@ -214,7 +214,7 @@ void Surface::button(const wstring& id, R r, const wstring& label, Btn k, Fn cli
 }
 void Surface::iconBtn(const wstring& id, R r, const char* g, const wstring& tip, Fn click, bool on, Color c) {
     bool h = on && hot(r);
-    if (h) fill(r, c.a ? T.brand2 : T.press, 6);
+    if (h) fill(r, c.a ? T.brand2 : T.ink.alpha(.075f), 6);  // 강조된 줄 위에서도 구분되도록 반투명 사용
     Color ink = c.a ? c : h ? T.ink : T.ink2;
     glyph(g, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, 16, on ? ink : ink.alpha(.3f));
     if (on) hit(id, r, std::move(click), {tip});
