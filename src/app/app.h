@@ -36,7 +36,7 @@ struct Dialog {
     bool replace = false;
     WinKey win;
     MatchResult match;
-    std::map<int, WinKey> pick;
+    std::map<int, std::vector<WinKey>> pick;  // 고르기 목록의 첫 자리 → 고른 창
 };
 struct KeyDef {
     std::wstring id, label;
@@ -212,7 +212,7 @@ private:
     float about(float x, float y, float w);
     float keyRow(const KeyDef& k, float x, float y, float w);
     float keyBox(const std::wstring& id, Hotkey k, R r, bool left = false);
-    float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter);
+    float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter, bool many = false);
     void downOnCanvas(Pt p);
     void moveArea(int id, Rect o, std::wstring mon, Pt from, Pt p, bool free);
     void sizeArea(int id, int dir, Rect o, Pt from, Pt p, bool free);

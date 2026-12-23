@@ -397,6 +397,34 @@ static void minimized() {
     CHECK(m.vague.size() == 1 && n.e.askAreas(l, m) == std::vector<int>{kMinTray});
     o = n.apply(false);
     CHECK(!o.placed && o.notes.size() == 1 && o.notes[0].text.find(L"최소화할 ") != std::wstring::npos && n.os.at(4).state == WinState::Normal);
+    {  // 최소화할 창 여러 개 고르기: 조건이 같은 자리는 한 목록, 모자란 자리는 추가
+        Env c;
+        auto& t = c.b.draft;
+        t.mins = {makeSlot(L"explorer.exe"), makeSlot(L"chrome.exe"), makeSlot(L"explorer.exe"), makeSlot(L"explorer.exe", L"o")};
+        c.os.at(1).title = L"foo", c.os.at(2).title = L"boo", c.e.refresh();
+        const auto vague = c.e.match(t).vague;
+        const auto ask = c.e.choices(t, vague);
+        const std::vector<int> two{t.mins[0].id, t.mins[2].id};
+        CHECK(vague.size() == 4 && ask.size() == 3 && ask[0].many() && ask[0].slots == two && ask[0].cand.size() == 3 && ask[2].kw == L"o" && ask[2].cand.size() == 2);
+        const int s0 = t.mins[0].id, s1 = t.mins[1].id, s3 = t.mins[3].id;
+        Layout keep = t;
+        auto left = c.e.choose(t, vague, {{s0, {K(3)}}, {s1, {}}});  // 덜 고르면 남은 자리는 비워 둠
+        CHECK(left.size() == 3 && t.same(keep) && c.e.linked(s0)->key == K(3) && c.e.linkOf(t, K(1)).second == nullptr);
+        c.e.resetRun();
+        left = c.e.choose(t, vague, {{s1, {K(4), K(5), K(99)}}, {s3, {K(1), K(2)}}, {s0, {K(3)}}});  // 닫힌 창은 제외
+        CHECK(left.size() == 1 && t.mins.size() == 6 && t.mins[4].exe == L"chrome.exe" && t.mins[5].kw == L"o" && t.mins[5].autoLink && t.mins[4].id != t.mins[5].id);
+        o = c.e.apply(t, {}, left, true);
+        CHECK(o.minimized == 5 && o.skipped == 1 && c.os.at(1).state == WinState::Min && c.os.at(5).state == WinState::Min);
+        c.e.restore(), CHECK(c.os.at(1).state == WinState::Normal && c.os.at(5).state == WinState::Normal);
+        // 영역은 자리마다 하나씩 고르고 자리를 추가하지 않음
+        Env a;
+        a.tpl(L"lg", 0);
+        auto& g = a.b.draft;
+        g.areas[0].slots = {makeSlot(L"chrome.exe"), makeSlot(L"chrome.exe")};
+        const auto av = a.e.match(g).vague;
+        CHECK(a.e.choices(g, av).size() == 2 && !a.e.choices(g, av)[0].many());
+        CHECK(a.e.choose(g, av, {{g.areas[0].slots[0].id, {K(4), K(5)}}}).size() == 1 && g.areas[0].slots.size() == 2 && !a.e.linkOf(g, K(5)).second);
+    }
     // 분리한 창은 다시 자동 연결하지 않음
     n.e.link(l, kMinTray, l.mins[0].id, K(4)), n.e.unlink(l, kMinTray, l.mins[0].id), m = n.e.match(l);
     CHECK(m.sure.size() == 1 && m.sure[0].cand[0] == K(5));
