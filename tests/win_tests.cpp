@@ -117,6 +117,20 @@ int wmain(int n, wchar_t** v) {
         e.assign(l, l.areas[0].id, mn), e.assign(l, l.areas[1].id, pop);
         auto r = e.apply(l, {}, {}, true);
         CHECK(r.placed == 2 && r.skipped == 0 && r.notes.size() == 1 && visibleRect(handle(pop)) == *e.target(l, l.areas[1]));
+        // 미리 물은 최소 크기가 실제로 배치된 크기와 같고, 오른쪽 아래 끝에서도 화면을 벗어나지 않음
+        const Rect real = visibleRect(handle(mn));
+        const SizeLimit lim = os.limits(*e.win(mn));
+        CHECK(real.w > 400 && lim.w == real.w && lim.h == real.h);
+        l.areas[0].r = {m.work.w - 300, m.work.h - 200, 300, 200};
+        e.apply(l, {}, {}, true);
+        const Rect edge = visibleRect(handle(mn));
+        ShowWindow(handle(mn), SW_SHOWMINNOACTIVE), Sleep(150);
+        CHECK(IsIconic(handle(mn)) && os.limits(*e.win(mn)) == lim);  // 최소화해도 같은 크기로 확인
+        ShowWindow(handle(mn), SW_SHOWNOACTIVATE), Sleep(150);
+        CHECK(edge.r() == m.work.r() && edge.b() == m.work.b() && edge.w == real.w && edge.h == real.h);
+        e.grow(l, l.areas[0].id);
+        CHECK(*e.target(l, l.areas[0]) == edge);
+        l.areas[0].r = {0, 0, 400, 300};
         // T12 전체 화면
         SetWindowPos(handle(pop), nullptr, m.full.x, m.full.y, m.full.w, m.full.h, SWP_NOZORDER | SWP_NOACTIVATE);
         e.refresh();

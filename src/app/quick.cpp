@@ -221,6 +221,7 @@ void QuickWnd::build() {
         TileOpt t;
         t.need = in.empty() && std::find(q_.need.begin(), q_.need.end(), a->id) != q_.need.end();
         t.empty = t.need ? L"창을 고르세요" : L"비어 있음", t.gone = !A.engine.on(a->mon), t.drop = drop_ == a->id, t.hover = hot(r);
+        if (A.engine.tooSmall(l, *a, in)) t.min = A.engine.needed(l, *a, in);
         drawTile(*this, *a, in, r, t);
         drops_.push_back({a->id, r});
         HitOpt o;

@@ -84,7 +84,16 @@ void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R
     if (o.need) u.frame(b.in(4), T.white, 2, 3, true);
     u.pushClip(b);
     u.text(wstring(1, a.letter), {b.x + 9, b.y + 5, 24, 22}, {16, 700}, T.white);
-    if (o.size && r.w > 132) u.text(std::to_wstring(a.r.w) + L" × " + std::to_wstring(a.r.h), {b.x + 34, b.y + 6, b.w - 43, 18}, {11.5f, 400}, T.white.alpha(.92f), kRight);
+    if (o.min.w) {  // 창이 영역보다 커지는 경우
+        wstring t = L"최소 " + std::to_wstring(o.min.w) + L" × " + std::to_wstring(o.min.h);
+        float w = u.width(t, {11.5f, 600}) + 14;
+        if (b.w < w + 44) t = L"!", w = 18;
+        const bool side = b.w > 76;  // 좁은 영역은 글자 아래에 표시
+        if (side || (b.w > 28 && b.h > 46)) {
+            R p{!side ? b.x + 6 : b.w > 104 && b.h > 89 ? b.r() - w - 6 : b.x + 30, side ? b.y + 6 : b.b() - 23, w, 18};
+            u.fill(p, T.warn, 9), u.text(t, p, {11.5f, 600}, T.warnInk, kCenter);
+        }
+    } else if (o.size && r.w > 132) u.text(std::to_wstring(a.r.w) + L" × " + std::to_wstring(a.r.h), {b.x + 34, b.y + 6, b.w - 43, 18}, {11.5f, 400}, T.white.alpha(.92f), kRight);
     size_t n = std::min<size_t>(3, ws.size());
     if (r.w > 104 && r.h > 92) {
         float z = std::clamp(std::min(r.w, r.h) * .24f, 26.f, 42.f), cy = b.y + 26 + (b.h - 32) / 2;

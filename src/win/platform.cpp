@@ -297,6 +297,31 @@ PlaceResult WinPlatform::place(const Window& w, const Rect& want) {
     if (HWND now = GetForegroundWindow(); now != fg && now == h && IsWindow(fg)) SetForegroundWindow(fg);
     return {IsWindow(h) ? Fail::None : Fail::Gone, got};
 }
+SizeLimit WinPlatform::limits(const Window& w) {
+    HWND h = handle(w.key);
+    SizeLimit none;
+    none.failed = true;
+    if (!alive(w.key) || IsHungAppWindow(h)) return none;
+    MINMAXINFO mm{};
+    DWORD_PTR res = 0;
+    SetLastError(0);
+    // 화면을 그리는 중에도 호출되므로 다른 메시지를 처리하지 않고 짧게만 대기
+    if (!SendMessageTimeoutW(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res)) {
+        none.denied = GetLastError() == ERROR_ACCESS_DENIED, none.failed = !none.denied;
+        return none;
+    }
+    RECT o{};
+    GetWindowRect(h, &o);
+    Rect v = visibleRect(h);  // 투명 테두리를 뺀, 눈에 보이는 크기로 환산
+    int bw = (int)(o.right - o.left) - v.w, bh = (int)(o.bottom - o.top) - v.h;
+    const UINT dpi = GetDpiForWindow(h);
+    if (IsIconic(h) || IsZoomed(h)) {  // 지금 테두리를 잴 수 없으면 일반 창의 표준 테두리로 계산
+        const int t = GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME ? GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1 : 0;
+        bw = 2 * t, bh = t;
+    }
+    auto cut = [](LONG n, int border) { return std::max(0, (int)n - border); };
+    return {cut(mm.ptMinTrackSize.x, bw), cut(mm.ptMinTrackSize.y, bh), cut(mm.ptMaxTrackSize.x, bw), cut(mm.ptMaxTrackSize.y, bh), dpi};
+}
 void WinPlatform::raise(const std::vector<WinKey>& front) {
     if (front.empty()) return;
     auto each = [&](HWND after) {

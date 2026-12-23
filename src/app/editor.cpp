@@ -433,9 +433,50 @@ void Editor::plan(R r) {
             else tx += k.w + 26;
         }
     }
-    canvas({r.x, y, r.w, r.b() - bh - y});
+    // 창이 영역보다 커지는 경우의 안내. 선택한 영역을 먼저 표시
+    auto tight = [&](const Area& a) { return (A.view == L"all" || A.view == a.mon) && A.engine.tooSmall(A.draft(), a, A.engine.winsOf(a)); };
+    const Area* s = A.area(A.sel);
+    if (!limit_ && !(s && tight(*s))) {
+        s = nullptr;
+        for (auto& a : A.draft().areas) if (tight(a)) { s = &a; break; }
+        auto locked = [&](const Area& a) {
+            auto in = A.engine.winsOf(a);
+            return (A.view == L"all" || A.view == a.mon) && std::any_of(in.begin(), in.end(), [&](auto w) { return A.engine.denied(*w); });
+        };
+        if (const Area* p = A.area(A.sel); !s && p && locked(*p)) s = p;  // 옮길 수 없는 창은 넣은 영역을 선택했을 때만 안내
+    }
+    float used = s ? sizeBar(*s, {r.x + 14, y + 2, r.w - 28, 0}, false) + 6 : 0;
+    float cy = limit_ ? y : y + used;  // 크기를 조절하는 동안에는 그림 위에 겹쳐 표시
+    canvas({r.x, cy, r.w, r.b() - bh - cy});
+    if (used) sizeBar(*s, {r.x + 14, y + 2, r.w - 28, 0}, true);
     popClip();
     if (A.snack) snackBar({r.x, r.y, r.w, r.h - bh}, bh > 0);
+}
+float Editor::sizeBar(const Area& a, R r, bool draw) {
+    App& A = *g_app;
+    auto in = A.engine.winsOf(a);
+    const Rect n = limit_ ? A.engine.least(A.draft(), a) : A.engine.needed(A.draft(), a, in);
+    wstring name = in.size() == 1 ? A.engine.label(*in[0]) : L"";
+    if (name.size() > 24) name = name.substr(0, 23) + L"…";
+    wstring t = in.size() == 1 ? L"‘" + name + L"’ 창은 " : L"이 영역의 창은 ";
+    t += limit_ ? size(n.w, n.h) + L" 픽셀보다 작아지지 않아 더 줄일 수 없습니다." : L"더 작아지지 않아 영역보다 크게 배치됩니다. 필요한 크기는 " + size(n.w, n.h) + L" 픽셀입니다.";
+    if (!limit_ && !A.engine.tooSmall(A.draft(), a, in))
+        for (auto w : in)
+            if (A.engine.denied(*w)) {
+                t = L"‘" + A.engine.label(*w) + L"’ 창은 관리자 권한으로 실행 중이라 배치할 수 없습니다. duruduru도 관리자 권한으로 실행하면 배치할 수 있습니다.";
+                break;
+            }
+    const bool can = !limit_ && A.engine.canGrow(A.draft(), a);
+    const wchar_t* lab = r.w < 480 ? L"맞추기" : L"영역을 창 크기에 맞추기";
+    const float bw = can ? width(lab, fBold) + 24 : 0, pad = 44 + (can ? bw + 20 : 14);
+    const float tw = std::min(width(t, fBody) + 2, std::min(r.w, 720.f) - pad), h = std::max(44.f, measure(t, fBody, tw).height + 18);
+    if (!draw) return h;
+    R b{r.x + (r.w - tw - pad) / 2, r.y, tw + pad, h};
+    fill(b, T.warn, 7);
+    tag(a.letter, {b.x + 11, b.y + (h - 22) / 2, 22, 22});
+    text(t, {b.x + 44, b.y, tw, h}, fBody, T.warnInk, kWrap);
+    if (can) button(L"grow", {b.r() - bw - 9, b.y + (h - 30) / 2, bw, 30}, lab, Btn::Normal, [id = a.id] { g_app->fitToWindows({id}); });
+    return h;
 }
 void Editor::snackBar(R r, bool) {
     App& A = *g_app;
@@ -496,6 +537,7 @@ void Editor::canvas(R r) {
             if (!A.engine.linked(s.id)) { t.empty = A.programName(s.exe) + L" 자리"; break; }
         R q = place(a);
         t.hover = hot(q) && !A.draw;
+        if (A.engine.tooSmall(D, a, ws)) t.min = A.engine.needed(D, a, ws);
         drawTile(*this, a, ws, q, t);
         drops_.push_back({a.id, q});
         if (!A.draw) {
@@ -524,7 +566,7 @@ void Editor::canvas(R r) {
                 if (!a) return;
                 freeze_ = true, focus(L"canvas");
                 startDrag([=, this, o = a->r](Pt q, bool free) { sizeArea(id, d, o, p, q, free); },
-                    [this, id, o = a->r](Pt, bool cancel) { freeze_ = false, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o; });
+                    [this, id, o = a->r](Pt, bool cancel) { freeze_ = limit_ = false, gx_.clear(), gy_.clear(); if (cancel) if (auto a = g_app->area(id)) a->r = o; });
             };
             hit(L"h" + to_wstring(k.d), {c.x - 8, c.y - 8, 16, 16}, nullptr, h);
         }
@@ -654,10 +696,14 @@ void Editor::sizeArea(int id, int d, Rect o, Pt from, Pt p, bool free) {
         std::erase_if(c, [&](int e) { return e < lo || e > hi; });
         return std::clamp(snap(v, c, th, x, a->mon), lo, std::max(lo, hi));
     };
-    if (d & 1) l = ed(l + dx, ex, true, 0, r - kMinW);
-    if (d & 2) r = ed(r + dx, ex, true, l + kMinW, (float)w.w);
-    if (d & 4) t = ed(t + dy, ey, false, 0, b - kMinH);
-    if (d & 8) b = ed(b + dy, ey, false, t + kMinH, (float)w.h);
+    // 창의 최소 크기보다 작게 줄이지 않음. 이미 더 작은 영역은 지금 크기까지만 허용
+    const Rect lo = A.engine.least(A.draft(), *a);
+    const float mw = (float)std::min(lo.w, o.w), mh = (float)std::min(lo.h, o.h);
+    limit_ = (lo.w > kMinW && ((d & 1 && r - l - dx < mw) || (d & 2 && r + dx - l < mw))) || (lo.h > kMinH && ((d & 4 && b - t - dy < mh) || (d & 8 && b + dy - t < mh)));
+    if (d & 1) l = ed(l + dx, ex, true, 0, r - mw);
+    if (d & 2) r = ed(r + dx, ex, true, l + mw, (float)w.w);
+    if (d & 4) t = ed(t + dy, ey, false, 0, b - mh);
+    if (d & 8) b = ed(b + dy, ey, false, t + mh, (float)w.h);
     a->r.x = std::lround(l), a->r.y = std::lround(t), a->r.w = std::lround(r) - a->r.x, a->r.h = std::lround(b) - a->r.y;
 }
 
@@ -753,10 +799,13 @@ void Editor::detail(R r, float& y, Area& a) {
             if (!a) return;
             if (!v) { A.fieldMsg = L"숫자로 입력하세요."; return; }
             Rect m = A.workOf(a->mon);
-            int lo[] = {0, 0, std::min(kMinW, m.w), std::min(kMinH, m.h)}, hi[] = {m.w - a->r.w, m.h - a->r.h, m.w - a->r.x, m.h - a->r.y};
+            const Rect least = A.engine.least(A.draft(), *a);
+            int lo[] = {0, 0, least.w, least.h}, hi[] = {m.w - a->r.w, m.h - a->r.h, m.w - a->r.x, m.h - a->r.y};
             int n = (int)std::lround(*v), c = std::clamp(n, lo[k], std::max(lo[k], hi[k]));
             *(k == 0 ? &a->r.x : k == 1 ? &a->r.y : k == 2 ? &a->r.w : &a->r.h) = c;
-            A.fieldMsg = c == n ? L"" : L"화면 안에 들어가도록 " + to_wstring(c) + L" 픽셀로 맞췄습니다. 입력 범위는 " + to_wstring(lo[k]) + L"~" + to_wstring(hi[k]) + L"입니다.";
+            fitArea(a->r, m);
+            const bool byWin = c > n && ((k == 2 && c > kMinW) || (k == 3 && c > kMinH));
+            A.fieldMsg = c == n ? L"" : byWin ? L"이 영역의 창은 " + to_wstring(c) + L" 픽셀보다 작아지지 않아 그 크기로 맞췄습니다." : L"화면 안에 들어가도록 " + to_wstring(c) + L" 픽셀로 맞췄습니다. 입력 범위는 " + to_wstring(lo[k]) + L"~" + to_wstring(hi[k]) + L"입니다.";
         };
         field(L"f" + to_wstring(k), {x + (k % 2) * (w / 2 + 4), y + (k / 2) * 40, w / 2 - 4, 32}, to_wstring(vals[k]), f);
     }
@@ -764,6 +813,14 @@ void Editor::detail(R r, float& y, Area& a) {
     if (!A.fieldMsg.empty()) {
         float h = measure(A.fieldMsg, fSmall, w - 20).height;
         fill({x, y, w, h + 14}, T.warn, 6), text(A.fieldMsg, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
+        y += h + 22;
+    }
+    for (auto v : A.engine.winsOf(a)) {
+        Rect f = A.engine.filled(A.draft(), a, *v);
+        if (f == a.r) continue;
+        wstring t = L"‘" + A.engine.label(*v) + L"’ 창은 더 커지지 않아 이 영역에 " + size(f.w, f.h) + L" 픽셀로 놓입니다.";
+        float h = measure(t, fSmall, w - 20).height;
+        fill({x, y, w, h + 14}, T.warn, 6), text(t, {x + 10, y + 7, w - 20, h + 2}, fSmall, T.warnInk, kWrap | kTop);
         y += h + 22;
     }
     text(L"화면 비율로 맞추기", {x, y, w, 18}, fSmallB, T.ink3);
@@ -786,7 +843,7 @@ void Editor::detail(R r, float& y, Area& a) {
             int px = (int)std::lround((wide ? m.w : m.h) * *v / 100);
             A.setRatioOf(id, wide, *v / 100);
             int got = wide ? a->r.w : a->r.h;
-            if (px < got) A.fieldMsg = L"영역의 최소 크기인 " + to_wstring(got) + L" 픽셀로 맞췄습니다.";
+            if (px < got && A.fieldMsg.empty()) A.fieldMsg = L"영역의 최소 크기인 " + to_wstring(got) + L" 픽셀로 맞췄습니다.";
         };
         field(wide ? L"pw" : L"ph", {x, y, 94, 32}, b, f);
         std::vector<wstring> ls;
@@ -1094,7 +1151,11 @@ void Editor::dialog(R all) {
                 text(n.text, {tx, yy + 11, x + in - tx, th}, fBody, T.ink, kWrap | (th > 24 ? kTop : 0));
                 yy += th + 23;
             }
-            ft = {{L"확인", Btn::Primary, close, true}};
+            std::vector<int> big;
+            for (auto& n : A.notes)
+                if (auto a = A.area(n.area); a && A.engine.canGrow(A.draft(), *a) && std::find(big.begin(), big.end(), n.area) == big.end()) big.push_back(n.area);
+            if (!big.empty()) ft.push_back({L"영역을 창 크기에 맞추기", Btn::Normal, [big] { g_app->dlg = {}; g_app->fitToWindows(big); }, true});
+            ft.push_back({L"확인", Btn::Primary, close, true});
         }
         endScroll(yy - y0);
     }

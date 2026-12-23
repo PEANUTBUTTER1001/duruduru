@@ -18,6 +18,7 @@ public:
     void scan(std::vector<Window>& wins, std::vector<Monitor>& mons) override;
     bool snapshot(const Window& w, Before& out) override;
     PlaceResult place(const Window& w, const Rect& visible) override;
+    SizeLimit limits(const Window& w) override;
     void raise(const std::vector<WinKey>& frontFirst) override;
     Fail restore(const Before& b) override;
 
