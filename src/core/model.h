@@ -71,6 +71,7 @@ bool isUnknown(const std::wstring& exe);
 Slot makeSlot(const std::wstring& exe, const std::wstring& kw = L"");
 wchar_t freeLetter(const Layout& l);  // 없으면 0
 std::wstring objParticle(wchar_t letter);  // 영역 글자 뒤의 '을/를'
+std::wstring pathTail(const std::wstring& path, int n);  // 경로의 마지막 폴더 n개. 앞을 줄였으면 ...으로 시작
 bool containsNoCase(const std::wstring& text, const std::wstring& part);
 
 // 영역 계산

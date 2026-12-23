@@ -352,6 +352,11 @@ static void storage() {
     for (size_t i = 0; i < t.size(); i += 7) { Settings x; Book y; CHECK(deserialize(t.substr(0, i), x, y) == LoadResult::Broken); }
     v.b.removeCurrent(), CHECK(v.b.presets.size() == 1 && v.b.draft.name == L"업무 🖥");
 }
+static void paths() {
+    CHECK(pathTail(L"C:\\a\\build\\Release", 2) == L"...build\\Release" && pathTail(L"C:\\a\\build\\Release\\", 1) == L"...Release");
+    CHECK(pathTail(L"C:\\Users\\나", 2) == L"...Users\\나" && pathTail(L"C:\\Users", 2) == L"C:\\Users" && pathTail(L"C:\\", 2) == L"C:\\" && pathTail(L"C:\\", 1) == L"C:\\");
+    CHECK(pathTail(L"\\\\srv\\share", 2) == L"\\\\srv\\share" && pathTail(L"\\\\srv\\share\\a", 2) == L"...share\\a" && pathTail(L"", 2).empty() && pathTail(L"\\", 1) == L"\\");
+}
 static void dropSize() {
     Env v;
     const Monitor lg = *v.e.mon(L"lg");
@@ -398,6 +403,6 @@ static void session() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), session();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session();
     return report("core");
 }

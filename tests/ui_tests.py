@@ -105,7 +105,7 @@ app = start(); fg = U.GetForegroundWindow()
 def main():
     e = View(ED)
     mons = [k for k in e.H if k.startswith('t') and k.endswith('0')]
-    check('시험 창 5개', e.has('5개')); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
+    check('시험 창 5개', e.has('5개')); check('목록에 위치 문구 없음', not e.has('왼쪽 위') and e.has('dd 다른 창'), e.T); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
     # 기본 배치, 창 넣기, 적용, 복원
     e.click(mons[0]); ar = e.ids('ar'); check('영역 2개', len(ar) == 2, ar)
     win = e.ids('w'); win = [k for k in win if k[1:].isdigit()]; hw = [int(k[1:]) for k in win]
