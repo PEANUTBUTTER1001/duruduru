@@ -60,6 +60,7 @@ struct Factories {
     ID2D1PathGeometry* path(const char* svg);  // 16×16 안의 선 그림
     // 프로그램 아이콘. 찾지 못하면 nullptr
     IWICBitmapSource* appIcon(const std::wstring& path, const std::wstring& appId);
+    IWICBitmapSource* logo(int pixels);
     void trim();  // 창을 숨길 때 그림 자원 해제
 
 private:

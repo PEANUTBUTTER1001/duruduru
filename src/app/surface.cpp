@@ -160,10 +160,11 @@ void Surface::glyph(const char* n, float x, float y, float size, Color c) {
     rt_->SetTransform(old);
 }
 void Surface::logo(float x, float y, float s) {
-    float k = s / 16;
-    fill({x + .8f * k, y + 1.5f * k, 9.4f * k, 8.6f * k}, T.on, 1.8f * k);
-    fill({x + 5.8f * k, y + 5.9f * k, 9.4f * k, 8.6f * k}, T.cta, 1.8f * k);
-    fill({x + 5.8f * k, y + 5.9f * k, 4.4f * k, 4.2f * k}, {0x0b2c31}, 1.2f * k);
+    auto src = Factories::get().logo((int)std::lround(s * scale()));
+    if (!src) return;
+    auto& b = bmps_[src];
+    if (!b) rt_->CreateBitmapFromWicBitmap(src, nullptr, &b);
+    if (b) rt_->DrawBitmap(b.Get(), rc({x, y, s, s}));
 }
 void Surface::appIcon(const wstring& path, const wstring& appId, R r) {
     auto src = Factories::get().appIcon(path, appId);

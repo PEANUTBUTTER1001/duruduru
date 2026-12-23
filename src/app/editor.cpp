@@ -29,6 +29,17 @@ static wstring ch(wchar_t c) { return wstring(1, c); }
 static wstring keyHint() { return L"반응이 없으면 다른 프로그램이 쓰는 키일 수 있습니다. 다른 키를 눌러 보세요."; }
 
 // ---- 창 ----
+static void setEditorIcons(HWND window, UINT dpi) {
+    // 작업 표시줄과 창 전환기가 창에서 직접 조회할 수 있도록 두 크기 모두 지정한다.
+    auto set = [window, dpi](WPARAM type, int metric) {
+        int size = GetSystemMetricsForDpi(metric, dpi);
+        auto icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_SHARED);
+        if (icon) SendMessageW(window, WM_SETICON, type, reinterpret_cast<LPARAM>(icon));
+    };
+    set(ICON_BIG, SM_CXICON);
+    set(ICON_SMALL, SM_CXSMICON);
+}
+
 bool Editor::open() {
 #ifdef DD_TEST_HOOKS
     const wchar_t* cls = L"duruduru-test.editor";
@@ -36,6 +47,7 @@ bool Editor::open() {
     const wchar_t* cls = L"duruduru.editor";
 #endif
     if (!create(cls, L"duruduru", WS_OVERLAPPEDWINDOW, 0, nullptr, false)) return false;
+    setEditorIcons(h_, GetDpiForWindow(h_));
     RECT k{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &k, 0);
     float s = scale();
@@ -60,6 +72,9 @@ void Editor::frontAfterApply() {
 LRESULT Editor::onMessage(UINT m, WPARAM w, LPARAM l) {
     auto pad = [&] { UINT d = (UINT)dpi_; return GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d); };
     switch (m) {
+        case WM_DPICHANGED:
+            setEditorIcons(h_, HIWORD(w));
+            break;
         case WM_NCCALCSIZE:
             if (w) {  // 위쪽 제목 표시줄만 직접 그리고 나머지 테두리와 그림자는 Windows 기본값 사용
                 auto p = (NCCALCSIZE_PARAMS*)l;
