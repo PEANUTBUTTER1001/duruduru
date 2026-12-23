@@ -192,6 +192,17 @@ try:
     e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
     check('고르기 전 이동 없음', [vis(h) for h in hs] == old); e.click('d:b0'); time.sleep(.1); check('고른 창만 이동', sum(a != b for a, b in zip(old, [vis(h) for h in hs])) == 1); e.click('restore'); time.sleep(.1); check('선택 후 복원', [vis(h) for h in hs] == old)
     app.kill(); app.wait(); app = start(); e = View(ED); hot(1); q = View(QK); check('단축키는 빠른 배치로 선택', q.has('창을 고르세요')); q.shot('21-need'); q.key(27); check('취소 시 이동 없음', [vis(h) for h in hs] == old); app.kill(); app.wait()
+    # 대화 상자를 연 채 다른 레이아웃을 적용해도 처음 물은 레이아웃만 바뀜
+    kept = open(DATA, encoding='utf-8').read(); app = start(); e = View(ED); names = lambda: [l['name'] for l in data()['layouts']]
+    def tray(i): U.PostMessageW(find(CT, False), 0x8001, 0, 0x7B); wait(lambda: find(MN)); menu(i); time.sleep(.1)
+    e.click('layouts'); menu(-2); e.type('d:name', '겹침 시험'); two = names(); check('두 번째 레이아웃', len(two) > 1 and two[-1] == '겹침 시험', two)
+    e.click('layouts'); menu(-1); check('삭제 확인 창', e.has('‘겹침 시험’ 레이아웃을 삭제할까요'))
+    tray(2); check('트레이 적용보다 답이 먼저', e.has('‘겹침 시험’ 레이아웃을 삭제할까요') and not find(QK)); tray(1); check('트레이 빠른 배치보다 답이 먼저', not find(QK) and 'd:bg' in e.load().H)
+    e.click('d:b0'); check('물은 레이아웃만 삭제', names() == two[:-1], names())
+    e.click('layouts'); menu(-2); e.type('d:name', '겹침 시험'); e.click('settings'); tray(2); check('안내용 대화 상자는 닫고 실행', 'd:bg' not in e.load().H and bool(find(QK))); q = View(QK)
+    e.click('layouts'); menu(-4); check('빠른 배치 중 이름 창', e.has('레이아웃 이름 바꾸기')); q_ids = lambda c: [k for k in q.ids(c) if k[1:].isdigit()]; n0 = names(); q.click(q_ids('l')[-1])
+    q.click(q_ids('w')[0]); q.click(q_ids('m')[0]); q.click('ok'); time.sleep(.2); check('다른 레이아웃을 불러오면 이름 창 취소', not e.has('레이아웃 이름 바꾸기') and names() == n0 and e.has('겹침 시험'), e.T)
+    hot(2); time.sleep(.1); check('시험 창 위치 복원', [vis(h) for h in hs] == old); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(kept)
     # 배치 계획에서 우클릭: 영역 비우기, 영역 삭제
     app = start(); e = View(ED); right = lambda p: (e.mouse(0x204, p, 2), e.mouse(0x205, p), time.sleep(.05))
     k = len(e.ids('sel')); w = [x for x in e.ids('w') if x[1:].isdigit()][0]; a = e.ids('ar')[-1]; e.drag(e.pt(w, .3), e.pt(a, .5, .3)); right(e.pt(a, .5, .3)); m = View(MN); check('우클릭 메뉴', m.has('영역 비우기') and m.has('영역 삭제'), m.T); m.shot('30-right-menu'); e.shot('30-right')

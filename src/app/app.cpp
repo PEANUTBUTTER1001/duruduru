@@ -364,7 +364,19 @@ void App::say(const wstring& t, bool result, std::optional<Snap> back) {
     redraw();
 }
 void App::clearView() { view = L"all", cond = 0, fieldMsg.clear(), draw = false, sel = draft().areas.empty() ? 0 : draft().areas[0].id; }
-void App::loadPreset(int id) { book.load(id), notes.clear(), clearView(), updateKeys(false), redraw(); }
+void App::loadPreset(int id) {
+    if (asking()) dlg = {};  // 이전 레이아웃에 대한 물음이 새 레이아웃에 적용되지 않게 취소
+    book.load(id), notes.clear(), clearView(), updateKeys(false), redraw();
+}
+bool App::asking() const {
+    return dlg.type != Dialog::None && dlg.type != Dialog::Settings && dlg.type != Dialog::Notes && dlg.type != Dialog::Help;
+}
+bool App::answerFirst() {
+    if (dlg.type == Dialog::None || !editor || !editor->visible()) return false;
+    if (asking()) return showEditor(), true;
+    stopCapture(), editor->closeEdit(true), dlg = {}, redraw();
+    return false;
+}
 void App::save() {
     if (editor) editor->closeEdit(true);
     Layout old = book.current() ? *book.current() : Layout{};
@@ -712,14 +724,14 @@ std::vector<MenuItem> App::layoutMenu(bool tray) {
         MenuItem m;
         m.text = p.name, m.check = p.id == draft().id;
         m.thumb = [this, id = p.id](Surface& u, R r) { if (auto l = book.layoutOf(id)) drawLayout(u, *l, r); };
-        m.run = tray ? Fn([this, id = p.id] { applyPreset(id); }) : Fn([this, id = p.id] { if (id != draft().id) guard([this, id] { loadPreset(id); }); });
+        m.run = tray ? Fn([this, id = p.id] { if (!answerFirst()) applyPreset(id); }) : Fn([this, id = p.id] { if (id != draft().id) guard([this, id] { loadPreset(id); }); });
         v.push_back(m);
     }
     return v;
 }
 void App::trayMenu(POINT p) {
     engine.refresh();
-    std::vector<MenuItem> v{{L"열기", "open", [this] { showEditor(); }}, {L"빠른 배치", "pop", [this] { openQuick(); }}, menuLine(), menuHead(L"레이아웃 적용")};
+    std::vector<MenuItem> v{{L"열기", "open", [this] { showEditor(); }}, {L"빠른 배치", "pop", [this] { if (!answerFirst()) openQuick(); }}, menuLine(), menuHead(L"레이아웃 적용")};
     auto ls = layoutMenu(true);
     if (ls.empty()) { MenuItem m; m.text = L"저장한 레이아웃 없음", m.off = true; v.push_back(m); }
     v.insert(v.end(), ls.begin(), ls.end());
@@ -797,10 +809,7 @@ LRESULT App::control(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto i = keyIds_.find((int)w);
             if (i == keyIds_.end()) return 0;
             bool open = i->second == L"c:2", q = i->second == L"c:3";
-            if (dlg.type != Dialog::None && editor && editor->visible() && !open) {
-                if (dlg.type != Dialog::Settings && dlg.type != Dialog::Notes && dlg.type != Dialog::Help) return showEditor(), 0;  // 답이 필요한 대화 상자를 먼저 표시
-                editor->closeEdit(true), dlg = {}, redraw();
-            }
+            if (!open && answerFirst()) return 0;
             if (quick && quick->visible() && !q) quick->close(true);
             MenuWnd::close();
             for (auto& k : keys())
