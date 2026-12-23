@@ -121,8 +121,8 @@ void Editor::help(R b) {
             y += h + 14;
         }
         const wstring tip = words(L"‘적용’을 누르기 전에는 실제 창이 움직이지 않습니다. 적용한 뒤에도 ‘복원’으로 되돌릴 수 있으니 편하게 시도해 보세요.");
-        const float th = measure(tip, fBody, w - 28).height;
-        fill({x, y, w, th + 20}, T.panel2, 7), text(tip, {x + 14, y + 10, w - 28, th}, fBody, T.ink, kWrap | kTop), y += th + 30;
+        const float th = measure(tip, fBody, w).height;
+        line({x, y}, {x + w, y}, T.line), text(tip, {x, y + 14, w, th}, fBody, T.ink2, kWrap | kTop), y += th + 26;
     }
     for (size_t i = 0; i < ps[cur].items.size(); ++i) {
         const Item& it = ps[cur].items[i];

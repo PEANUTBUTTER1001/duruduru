@@ -136,11 +136,11 @@ void drawMinTag(Surface& u, R r) {
     const float g = std::round(r.w * .64f);
     u.fill(r, T.brand2, 5), u.glyph("min", r.x + (r.w - g) / 2, r.y + (r.h - g) / 2, g, T.white);
 }
-void drawKeys(Surface& u, Hotkey k, R r) {
+void drawKeys(Surface& u, Hotkey k, R r, bool left) {
     auto v = keyParts(k);
     float w = -3;
     for (auto& p : v) w += std::max(22.f, u.width(p, {11.5f, 600}) + 12) + 3;
-    float x = r.x + (r.w - w) / 2;
+    float x = left ? r.x : r.r() - w;
     for (auto& p : v) x += u.kbd(p, x, r.y + (r.h - 23) / 2) + 3;
 }
 }  // namespace dd

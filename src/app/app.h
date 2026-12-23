@@ -169,7 +169,7 @@ void drawMonitor(Surface& u, const MapView& v, const Monitor& m, bool on, bool s
 struct TileOpt { Rect min; bool size = false, gone = false, need = false, drop = false, hover = false; std::wstring empty; };
 void drawTile(Surface& u, const Area& a, const std::vector<const Window*>& ws, R r, const TileOpt& o);
 void drawWinIcon(Surface& u, const Window& w, R r);
-void drawKeys(Surface& u, Hotkey k, R r);
+void drawKeys(Surface& u, Hotkey k, R r, bool left);
 void drawMinTag(Surface& u, R r);  // 영역 글자 자리에 쓰는 최소화 표시
 constexpr wchar_t kMinTag = L'-';
 
@@ -205,7 +205,7 @@ private:
     void sideTabs(R d, const std::vector<NavTab>& tabs, bool lastBelow = false);  // lastBelow: 마지막 항목을 맨 아래에 배치
     float about(float x, float y, float w);
     float keyRow(const KeyDef& k, float x, float y, float w);
-    float keyBox(const std::wstring& id, Hotkey k, R r);
+    float keyBox(const std::wstring& id, Hotkey k, R r, bool left = false);
     float pickRow(const std::wstring& id, const Window& w, R r, bool on, bool off, Fn pick, wchar_t tagLetter);
     void downOnCanvas(Pt p);
     void moveArea(int id, Rect o, std::wstring mon, Pt from, Pt p, bool free);
