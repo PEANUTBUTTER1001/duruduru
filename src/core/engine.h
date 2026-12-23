@@ -53,6 +53,7 @@ struct Platform {
     virtual void scan(std::vector<Window>& wins, std::vector<Monitor>& mons) = 0;  // wins는 앞에 있는 창부터
     virtual bool snapshot(const Window& w, Before& out) = 0;
     virtual PlaceResult place(const Window& w, const Rect& visible) = 0;
+    virtual Fail minimize(const Window& w) = 0;
     virtual SizeLimit limits(const Window& w) = 0;
     virtual void raise(const std::vector<WinKey>& frontFirst) = 0;
     virtual Fail restore(const Before& b) = 0;
@@ -67,7 +68,7 @@ struct Note {
 };
 
 struct Outcome {
-    int placed = 0, skipped = 0;
+    int placed = 0, skipped = 0, minimized = 0;  // placed는 최소화한 창 포함
     bool changed = false;
     std::wstring msg;
     std::vector<Note> notes;
@@ -116,8 +117,9 @@ public:
     std::vector<const Window*> hereWins() const;
 
     const Window* linked(int slotId) const;
-    std::pair<const Area*, const Slot*> linkOf(const Layout& l, WinKey k) const;
-    std::vector<const Window*> winsOf(const Area& a) const;
+    std::pair<const Area*, const Slot*> linkOf(const Layout& l, WinKey k) const;  // 최소화 칸의 창은 영역 없이 자리만 반환
+    std::vector<const Window*> winsOf(const std::vector<Slot>& slots) const;
+    std::vector<const Window*> winsOf(const Area& a) const { return winsOf(a.slots); }
     std::vector<std::wstring> missing(const Layout& l) const;
     std::optional<Rect> target(const Layout& l, const Area& a) const;
     // 창의 최소 크기
@@ -134,7 +136,8 @@ public:
     Monitor monInfo(const Layout& l, const std::wstring& id) const;  // 연결되지 않았으면 마지막 정보
 
     std::wstring assign(Layout& l, int areaId, WinKey k, int slotId = 0);
-    void unlink(int areaId, int slotId);
+    void unlink(const Layout& l, int areaId, int slotId);
+    void remove(Layout& l, int areaId, int slotId);  // 자리까지 제거
     void clearArea(const Area& a);
     void setSub(const std::wstring& lost, const std::wstring& use);
 
@@ -142,7 +145,7 @@ public:
     std::vector<int> askAreas(const Layout& l, const MatchResult& m) const;
     Outcome apply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui);
     Outcome restore();
-    void link(int areaId, int slotId, WinKey k);
+    void link(const Layout& l, int areaId, int slotId, WinKey k);
     void trimHistory();
     void resetRun();
 
@@ -150,7 +153,7 @@ public:
     Quick quickOpen(const Layout& src, WinKey active) const;
     std::pair<Area*, Slot*> quickLink(Quick& q, WinKey k) const;
     WinKey quickNext(Quick& q) const;
-    Area* quickTake(Quick& q, WinKey k) const;
+    int quickTake(Quick& q, WinKey k) const;  // 들어 있던 영역. 없으면 0
     void quickPut(Quick& q, int areaId, WinKey k) const;
     int quickCount(const Quick& q) const;
     void quickCommit(const Quick& q);  // 연결만 확정, 배치는 apply
@@ -165,6 +168,9 @@ private:
     SizeLimit limit(const Window& w, unsigned dpi) const;
     Rect grown(const Layout& l, const Area& a) const;
     void learn(const Window& w, const Rect& want, const Rect& got, unsigned dpi);
+    // released와 okEmpty의 키. 최소화 칸은 레이아웃마다 따로 기록
+    static int keyOf(const Layout& l, int areaId) { return areaId == kMinTray ? -l.id : areaId; }
+    void unlinkKey(int key, int slotId);
     void release(int areaId, WinKey k) { released[areaId].push_back(k); }
     bool isReleased(int areaId, WinKey k) const;
 };

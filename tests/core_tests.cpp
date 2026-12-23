@@ -48,6 +48,11 @@ struct Fake : Platform {
         t.rect = t.shown = n, t.state = WinState::Normal;
         return {Fail::None, n};
     }
+    Fail minimize(const Window& x) override {
+        if (auto f = fails.find(x.key.hwnd); f != fails.end()) return f->second;
+        at(x.key.hwnd).state = WinState::Min;
+        return Fail::None;
+    }
     void raise(const std::vector<WinKey>& f) override { raised = f; }
     Fail restore(const Before& b) override { auto& t = at(b.key.hwnd); t.rect = t.shown = b.rect, t.state = b.state; return Fail::None; }
 };
@@ -232,7 +237,7 @@ static void slotsRules() {
     int s4 = v.A(L'A').slots[0].id;
     v.e.assign(v.b.draft, A, K(3), s4);  // T05 교체
     CHECK(v.link(L'A', 0) == 3 && v.link(L'A', 1) == 1 && v.A(L'A').slots[0].exe == L"explorer.exe");
-    v.e.unlink(A, v.A(L'A').slots[0].id);
+    v.e.unlink(v.b.draft, A, v.A(L'A').slots[0].id);
     CHECK(v.A(L'A').slots.size() == 2 && !v.link(L'A', 0));
     auto m = v.e.match(v.b.draft);
     CHECK(m.sure.empty() && m.vague.empty());  // T16 분리한 창 자동 재연결 없음
@@ -352,6 +357,80 @@ static void storage() {
     for (size_t i = 0; i < t.size(); i += 7) { Settings x; Book y; CHECK(deserialize(t.substr(0, i), x, y) == LoadResult::Broken); }
     v.b.removeCurrent(), CHECK(v.b.presets.size() == 1 && v.b.draft.name == L"업무 🖥");
 }
+static void minimized() {
+    Env v;
+    v.tpl(L"lg", 0);
+    auto& d = v.b.draft;
+    v.e.assign(d, v.A(L'A').id, K(1)), v.e.assign(d, kMinTray, K(4)), v.e.assign(d, kMinTray, K(3));
+    CHECK(d.mins.size() == 2 && !v.e.linkOf(d, K(4)).first && v.e.linkOf(d, K(4)).second && v.b.dirty());
+    CHECK(v.e.assign(d, kMinTray, K(4)).find(L"이미 최소화 칸") == 0 && d.mins.size() == 2);
+    const Rect r3 = v.os.at(3).rect, r5 = v.os.at(5).rect;
+    v.os.at(3).state = WinState::Max, v.e.refresh();
+    auto o = v.apply();
+    CHECK(o.placed == 3 && o.minimized == 2 && !o.skipped && o.msg == L"창 1개를 배치하고 2개를 최소화했습니다.");
+    CHECK(v.os.at(4).state == WinState::Min && v.os.at(3).state == WinState::Min && v.os.at(1).state == WinState::Normal);
+    CHECK(v.os.at(5).state == WinState::Normal && v.os.at(5).rect == r5 && v.os.raised == std::vector<WinKey>{K(1)});  // 넣지 않은 창은 유지
+    CHECK(!v.apply().changed && v.e.history.size() == 1);  // 이미 최소화한 창은 이력에 남기지 않음
+    CHECK(v.e.restore().placed == 3 && v.os.at(4).state == WinState::Normal && v.os.at(3).state == WinState::Max && v.os.at(3).rect == r3);
+    // 한 창은 한 곳에만 유지
+    v.e.assign(d, v.A(L'B').id, K(4)), CHECK(d.mins.size() == 1 && v.link(L'B', 0) == 4);
+    v.e.assign(d, kMinTray, K(4)), CHECK(d.mins.size() == 2 && v.A(L'B').slots.empty());
+    v.e.assign(d, kMinTray, K(5), d.mins[1].id), CHECK(d.mins.size() == 2 && !v.e.linkOf(d, K(4)).second && v.e.linkOf(d, K(5)).second);
+    v.e.remove(d, kMinTray, d.mins[1].id), CHECK(d.mins.size() == 1 && !v.e.linkOf(d, K(5)).second);
+    // 최소화할 수 없는 창
+    v.e.resetRun(), d.mins.clear(), v.e.refresh();
+    v.e.assign(d, kMinTray, K(2)), v.e.assign(d, kMinTray, K(3)), v.e.assign(d, kMinTray, K(4)), v.e.assign(d, kMinTray, K(5));
+    v.os.fails[2] = Fail::Elevated, v.os.fails[3] = Fail::Hung, v.os.at(4).state = WinState::Full, v.os.at(5).here = false, v.e.refresh();
+    Layout only = d;
+    only.areas.clear();
+    o = v.e.apply(only, {}, {}, true);
+    CHECK(!o.placed && o.skipped == 4 && !o.changed && o.notes[0].areas.empty() && o.notes[0].text.find(L"관리자 권한") != std::wstring::npos && v.os.at(4).state == WinState::Full);
+    // 자동 연결: 하나면 연결하고 여러 개면 묻기
+    Env n;
+    auto& l = n.b.draft;
+    l.mins = {makeSlot(L"chrome.exe", L"매출")};
+    auto m = n.e.match(l);
+    CHECK(m.sure.size() == 1 && m.sure[0].area == kMinTray && n.e.askAreas(l, m).empty() && n.b.quickLayouts().size() == 1);
+    CHECK(n.apply(false).msg == L"창 1개를 최소화했습니다." && n.os.at(4).state == WinState::Min && n.os.at(5).state == WinState::Normal);
+    n.e.resetRun(), n.e.restore(), l.mins = {makeSlot(L"chrome.exe")}, n.os.at(4).state = WinState::Normal, n.e.refresh();
+    m = n.e.match(l);
+    CHECK(m.vague.size() == 1 && n.e.askAreas(l, m) == std::vector<int>{kMinTray});
+    o = n.apply(false);
+    CHECK(!o.placed && o.notes.size() == 1 && o.notes[0].text.find(L"최소화할 ") != std::wstring::npos && n.os.at(4).state == WinState::Normal);
+    // 분리한 창은 다시 자동 연결하지 않음
+    n.e.link(l, kMinTray, l.mins[0].id, K(4)), n.e.unlink(l, kMinTray, l.mins[0].id), m = n.e.match(l);
+    CHECK(m.sure.size() == 1 && m.sure[0].cand[0] == K(5));
+    // 분리·비움 기록은 다른 레이아웃의 최소화 칸에 영향 없음
+    Layout other;
+    other.id = newId(), other.mins = {makeSlot(L"chrome.exe")};
+    CHECK(n.e.match(other).vague.size() == 1);
+    n.e.quickCommit(n.e.quickOpen(l, {})), n.e.resetRun();
+    Layout none;
+    none.id = newId(), n.e.quickCommit(n.e.quickOpen(none, {}));
+    CHECK(n.e.askAreas(other, n.e.match(other)) == std::vector<int>{kMinTray});
+    // 빠른 배치에서 고르기
+    n.e.resetRun(), n.tpl(L"lg", 0), n.b.save(n.e);
+    auto q = n.e.quickOpen(l, K(4));
+    n.e.quickPut(q, kMinTray, K(4)), CHECK(!n.e.quickLink(q, K(4)).first && n.e.quickLink(q, K(4)).second && n.e.quickCount(q) == 1 && q.layout.mins.size() == 1 && q.sel != K(4));
+    n.e.quickPut(q, kMinTray, K(1)), n.e.quickPut(q, q.layout.areas[0].id, K(4)), CHECK(q.layout.mins.size() == 2 && n.e.quickLink(q, K(4)).first);
+    n.e.quickPut(q, kMinTray, K(4)), n.e.quickCommit(q);
+    CHECK(!q.layout.same(l)), l.copyFrom(q.layout);
+    CHECK(n.e.linked(l.mins[0].id) && n.e.linked(l.mins[1].id) && n.e.apply(l, {}, {}, false).minimized == 2 && n.os.at(1).state == WinState::Min && n.os.at(4).state == WinState::Min);
+    // 저장, 복제, 다시 실행
+    n.b.save(n.e), CHECK(!n.b.dirty());
+    n.b.saveAs(L"사본", n.e), CHECK(n.b.draft.mins[0].id != n.b.presets[0].mins[0].id && n.e.linked(n.b.draft.mins[0].id));
+    Settings s;
+    Book b2;
+    const std::string t = serialize(s, n.b);
+    CHECK(deserialize(t, s, b2) == LoadResult::Ok && b2.draft.mins.size() == 2 && serialize(s, b2) == t && t.find("minimized") != std::string::npos && t.find(utf8(L"보고서")) == std::string::npos);
+    int at = 0;
+    Engine e{n.os};
+    e.refresh();
+    CHECK(restoreSession(sessionText(n.b, n.e, kMinTray), b2, e, at) && at == kMinTray && !b2.dirty() && e.winsOf(b2.draft.mins).size() == 2);
+    b2.draft.mins.clear(), CHECK(b2.dirty()), b2.revert(), CHECK(b2.draft.mins.size() == 2);
+    CHECK(deserialize("{\"version\":1,\"layouts\":[{\"minimized\":[{},{\"program\":\"a.exe\"}]},{\"minimized\":5}]}", s, b2) == LoadResult::Ok && b2.presets[0].mins.size() == 1 && b2.presets[1].mins.empty());
+    CHECK(serialize(s, Env{}.b).find("minimized") == std::string::npos);  // 쓰지 않으면 저장 파일도 그대로
+}
 static void paths() {
     CHECK(pathTail(L"C:\\a\\build\\Release", 2) == L"...build\\Release" && pathTail(L"C:\\a\\build\\Release\\", 1) == L"...Release");
     CHECK(pathTail(L"C:\\Users\\나", 2) == L"...Users\\나" && pathTail(L"C:\\Users", 2) == L"C:\\Users" && pathTail(L"C:\\", 2) == L"C:\\" && pathTail(L"C:\\", 1) == L"C:\\");
@@ -407,6 +486,6 @@ static void session() {
 }
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session();
+    geometry(), templatesKeepLinks(), applyRestore(), sizeLimits(), slotsRules(), matching(), desktopsAndStore(), monitors(), quick(), storage(), dropSize(), paths(), session(), minimized();
     return report("core");
 }

@@ -10,6 +10,17 @@ Area* Layout::area(int areaId) {
         if (a.id == areaId) return &a;
     return nullptr;
 }
+std::vector<Slot>* Layout::slotsOf(int areaId) {
+    if (areaId == kMinTray) return &mins;
+    Area* a = area(areaId);
+    return a ? &a->slots : nullptr;
+}
+std::vector<int> Layout::places() const {
+    std::vector<int> v;
+    for (auto& a : areas) v.push_back(a.id);
+    v.push_back(kMinTray);
+    return v;
+}
 
 int newId() {
     static int seq = 0;

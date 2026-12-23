@@ -14,7 +14,7 @@ Layout* Book::preset(int id) {
 }
 bool Book::dirty() {
     auto p = current();
-    return !p ? !draft.areas.empty() : !(p->areas == draft.areas) || p->name != draft.name;
+    return !p ? !draft.empty() : !p->same(draft) || p->name != draft.name;
 }
 Layout* Book::layoutOf(int id) {
     if (id == draft.id) return &draft;
@@ -23,9 +23,9 @@ Layout* Book::layoutOf(int id) {
 }
 std::vector<Layout*> Book::quickLayouts() {
     std::vector<Layout*> v;
-    if (!current() && !draft.areas.empty()) v.push_back(&draft);
+    if (!current() && !draft.empty()) v.push_back(&draft);
     for (auto& p : presets)
-        if (auto l = layoutOf(p.id); !l->areas.empty()) v.push_back(l);
+        if (auto l = layoutOf(p.id); !l->empty()) v.push_back(l);
     return v;
 }
 wstring Book::blankName() const {
@@ -43,7 +43,7 @@ void Book::load(int id) {
     auto p = preset(id);
     if (!p) return;
     Layout l = *p;
-    if (auto i = temp.find(id); i != temp.end()) l.areas = i->second.areas, temp.erase(i);
+    if (auto i = temp.find(id); i != temp.end()) l.copyFrom(i->second), temp.erase(i);
     draft = l;
 }
 void Book::rememberMonitors(Layout& l, const Engine& e) const {
@@ -62,9 +62,9 @@ void Book::revert() {
 void Book::saveAs(const wstring& name, Engine& e) {
     Layout l = draft;
     l.id = newId(), l.name = name, l.hotkey = {};
-    for (auto& a : l.areas) {
-        a.id = newId(), a.hotkey = {};
-        for (auto& s : a.slots) {
+    for (auto& a : l.areas) a.id = newId(), a.hotkey = {};
+    for (int id : l.places()) {
+        for (auto& s : *l.slotsOf(id)) {
             int old = s.id;
             s.id = newId();
             if (auto i = e.links.find(old); i != e.links.end()) e.links[s.id] = WinKey(i->second);
@@ -98,6 +98,24 @@ static Json rect(const Rect& r) {
     for (int v : {r.x, r.y, r.w, r.h}) j.a.push_back(v);
     return j;
 }
+static Json slots(const std::vector<Slot>& v) {  // 창 제목·경로·연결은 저장하지 않음
+    Json ss = Json::arr();
+    for (auto& x : v) {
+        Json js = Json::obj();
+        js.set("program", utf8(x.exe)), js.set("keyword", utf8(x.kw)), js.set("auto", x.autoLink);
+        ss.a.push_back(js);
+    }
+    return ss;
+}
+static std::vector<Slot> slots(const Json& j) {
+    std::vector<Slot> v;
+    for (auto& js : j.a) {
+        Slot x = makeSlot(wide(js["program"].s), wide(js["keyword"].s));
+        x.autoLink = js["auto"].boolean(true) && !isUnknown(x.exe);
+        if (!x.exe.empty()) v.push_back(x);
+    }
+    return v;
+}
 static bool rect(const Json& j, Rect& r) {
     if (j.a.size() != 4) return false;
     r = {j.a[0].num(), j.a[1].num(), j.a[2].num(), j.a[3].num()};
@@ -122,17 +140,13 @@ std::string serialize(const Settings& s, const Book& b) {
             ms.a.push_back(jm);
         }
         for (auto& a : l.areas) {
-            Json ja = Json::obj(), ss = Json::arr();
+            Json ja = Json::obj();
             ja.set("letter", std::string(1, (char)a.letter)), ja.set("monitor", utf8(a.mon)), ja.set("rect", rect(a.r)), ja.set("hotkey", key(a.hotkey));
-            for (auto& x : a.slots) {  // 창 제목·경로·연결은 저장하지 않음
-                Json js = Json::obj();
-                js.set("program", utf8(x.exe)), js.set("keyword", utf8(x.kw)), js.set("auto", x.autoLink);
-                ss.a.push_back(js);
-            }
-            ja.set("windows", ss);
+            ja.set("windows", slots(a.slots));
             as.a.push_back(ja);
         }
         jl.set("monitors", ms), jl.set("areas", as);
+        if (!l.mins.empty()) jl.set("minimized", slots(l.mins));
         ls.a.push_back(jl);
     }
     root.set("version", kFormatVersion), root.set("settings", set), root.set("current", cur), root.set("layouts", ls);
@@ -172,13 +186,10 @@ LoadResult deserialize(const std::string& text, Settings& s, Book& b) {
             a.letter = c.size() == 1 && c[0] >= 'A' && c[0] <= 'Z' ? (wchar_t)c[0] : 0;
             if (!a.letter || std::any_of(l.areas.begin(), l.areas.end(), [&](auto& o) { return o.letter == a.letter; })) a.letter = freeLetter(l);
             if (!a.letter || !rect(ja["rect"], a.r)) continue;
-            for (auto& js : ja["windows"].a) {
-                Slot x = makeSlot(wide(js["program"].s), wide(js["keyword"].s));
-                x.autoLink = js["auto"].boolean(true) && !isUnknown(x.exe);
-                if (!x.exe.empty()) a.slots.push_back(x);
-            }
+            a.slots = slots(ja["windows"]);
             l.areas.push_back(a);
         }
+        l.mins = slots(jl["minimized"]);
         nb.presets.push_back(l);
     }
     int cur = j["current"].num(-1);
@@ -195,11 +206,12 @@ std::string sessionText(const Book& b, const Engine& e, int sel) {
     Json j = Json::obj(), ls = Json::arr();
     int cur = -1, at = -1;
     for (size_t i = 0; i < b.presets.size(); ++i) if (b.presets[i].id == b.draft.id) cur = (int)i;
-    for (size_t i = 0; i < b.draft.areas.size(); ++i) {
-        auto& a = b.draft.areas[i];
-        if (a.id == sel) at = (int)i;
-        for (size_t k = 0; k < a.slots.size(); ++k)
-            if (auto l = e.links.find(a.slots[k].id); l != e.links.end()) {
+    const auto ids = b.draft.places();  // 맨 끝은 최소화 칸
+    for (size_t i = 0; i < ids.size(); ++i) {
+        auto& in = *b.draft.slotsOf(ids[i]);
+        if (ids[i] == sel) at = (int)i;
+        for (size_t k = 0; k < in.size(); ++k)
+            if (auto l = e.links.find(in[k].id); l != e.links.end()) {
                 Json x = Json::obj();
                 x.set("area", (int)i), x.set("slot", (int)k), x.set("window", std::to_string(l->second.hwnd)), x.set("process", std::to_string(l->second.pid));
                 ls.a.push_back(x);
@@ -218,6 +230,7 @@ bool restoreSession(const std::string& text, Book& b, Engine& e, int& sel) {
     if (j["count"].num(-1) == n && cur >= 0 && cur < n) {  // 저장한 레이아웃과 번호를 맞춰 변경 여부를 그대로 판단
         const Layout& p = b.presets[cur];
         l.id = p.id;
+        for (size_t k = 0; k < std::min(l.mins.size(), p.mins.size()); ++k) l.mins[k].id = p.mins[k].id;
         for (auto& a : l.areas)
             for (auto& o : p.areas) {
                 if (o.letter != a.letter) continue;
@@ -226,14 +239,15 @@ bool restoreSession(const std::string& text, Book& b, Engine& e, int& sel) {
             }
     }
     b.draft = l;
-    auto areaAt = [&](int i) { return i >= 0 && i < (int)l.areas.size() ? &l.areas[i] : nullptr; };
+    const auto ids = l.places();
+    auto placeAt = [&](int i) { return i >= 0 && i < (int)ids.size() ? ids[i] : 0; };
     for (auto& x : j["links"].a) {
-        auto a = areaAt(x["area"].num(-1));
+        auto in = l.slotsOf(placeAt(x["area"].num(-1)));
         const int k = x["slot"].num(-1);
         const WinKey w{std::strtoull(x["window"].s.c_str(), nullptr, 10), (uint32_t)std::strtoul(x["process"].s.c_str(), nullptr, 10)};
-        if (a && k >= 0 && k < (int)a->slots.size() && e.win(w)) e.links[a->slots[k].id] = w;
+        if (in && k >= 0 && k < (int)in->size() && e.win(w)) e.links[(*in)[k].id] = w;
     }
-    if (auto a = areaAt(j["selected"].num(-1))) sel = a->id;
+    if (int id = placeAt(j["selected"].num(-1))) sel = id;
     return true;
 }
 

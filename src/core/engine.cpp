@@ -89,11 +89,13 @@ std::pair<const Area*, const Slot*> Engine::linkOf(const Layout& l, WinKey k) co
             auto i = links.find(s.id);
             if (i != links.end() && i->second == k) return {&a, &s};
         }
+    for (auto& s : l.mins)
+        if (auto i = links.find(s.id); i != links.end() && i->second == k) return {nullptr, &s};
     return {nullptr, nullptr};
 }
-std::vector<const Window*> Engine::winsOf(const Area& a) const {
+std::vector<const Window*> Engine::winsOf(const std::vector<Slot>& slots) const {
     std::vector<const Window*> v;
-    for (auto& s : a.slots)
+    for (auto& s : slots)
         if (auto w = linked(s.id)) v.push_back(w);
     return v;
 }
@@ -236,45 +238,51 @@ bool Engine::isReleased(int areaId, WinKey k) const {
     auto i = released.find(areaId);
     return i != released.end() && std::find(i->second.begin(), i->second.end(), k) != i->second.end();
 }
-void Engine::link(int areaId, int slotId, WinKey k) {
+void Engine::link(const Layout& l, int areaId, int slotId, WinKey k) {
     links[slotId] = k;
-    if (auto i = released.find(areaId); i != released.end()) std::erase(i->second, k);
+    if (auto i = released.find(keyOf(l, areaId)); i != released.end()) std::erase(i->second, k);
 }
 wstring Engine::assign(Layout& l, int areaId, WinKey k, int slotId) {
-    Area* a = l.area(areaId);
+    auto* to = l.slotsOf(areaId);
     const Window* w = win(k);
-    if (!a || !w) return L"";
+    if (!to || !w) return L"";
+    const wstring name = areaId == kMinTray ? L"최소화 칸" : L"영역 " + wstring(1, l.area(areaId)->letter);
     auto [pa, ps] = linkOf(l, k);
-    if (pa) {
-        if (pa->id == areaId && (!slotId || ps->id == slotId)) return L"이미 영역 " + wstring(1, a->letter) + L"에 있는 창입니다.";
-        int from = pa->id, sid = ps->id;  // 이전 영역의 자리와 조건까지 제거
-        links.erase(sid);
-        std::erase_if(l.area(from)->slots, [sid](const Slot& s) { return s.id == sid; });
-        if (from != areaId) release(from, k);
+    if (ps) {
+        const int from = pa ? pa->id : kMinTray, sid = ps->id;
+        if (from == areaId && (!slotId || sid == slotId)) return L"이미 " + name + L"에 있는 창입니다.";
+        links.erase(sid);  // 이전 자리와 조건까지 제거
+        std::erase_if(*l.slotsOf(from), [sid](const Slot& s) { return s.id == sid; });
+        if (from != areaId) release(keyOf(l, from), k);
     }
-    auto it = std::find_if(a->slots.begin(), a->slots.end(), [&](const Slot& s) { return slotId && s.id == slotId; });
-    if (it != a->slots.end()) {
-        if (auto o = links.find(it->id); o != links.end()) release(areaId, o->second);
+    auto it = std::find_if(to->begin(), to->end(), [&](const Slot& s) { return slotId && s.id == slotId; });
+    if (it != to->end()) {
+        if (auto o = links.find(it->id); o != links.end()) release(keyOf(l, areaId), o->second);
         if (it->exe != w->exe) {
             if (isUnknown(it->exe) || isUnknown(w->exe)) it->autoLink = !isUnknown(w->exe);
             it->exe = w->exe, it->kw.clear();
         }
     } else {
-        it = std::find_if(a->slots.begin(), a->slots.end(), [&](const Slot& s) { return !linked(s.id) && s.exe == w->exe && containsNoCase(w->title, s.kw); });
-        if (it == a->slots.end()) it = a->slots.insert(a->slots.begin(), makeSlot(w->exe));  // 새 창은 맨 앞
+        it = std::find_if(to->begin(), to->end(), [&](const Slot& s) { return !linked(s.id) && s.exe == w->exe && containsNoCase(w->title, s.kw); });
+        if (it == to->end()) it = to->insert(areaId == kMinTray ? to->end() : to->begin(), makeSlot(w->exe));  // 영역의 새 창은 맨 앞
     }
-    link(areaId, it->id, k);
-    okEmpty.erase(areaId);
-    return L"‘" + label(*w) + L"’ 창을 영역 " + a->letter + L"에 넣었습니다.";
+    link(l, areaId, it->id, k);
+    okEmpty.erase(keyOf(l, areaId));
+    return L"‘" + label(*w) + L"’ 창을 " + name + L"에 넣었습니다.";
 }
-void Engine::unlink(int areaId, int slotId) {
+void Engine::unlink(const Layout& l, int areaId, int slotId) { unlinkKey(keyOf(l, areaId), slotId); }
+void Engine::unlinkKey(int key, int slotId) {
     auto i = links.find(slotId);
     if (i == links.end()) return;
-    release(areaId, i->second);
+    release(key, i->second);
     links.erase(i);
 }
+void Engine::remove(Layout& l, int areaId, int slotId) {
+    unlink(l, areaId, slotId);
+    if (auto s = l.slotsOf(areaId)) std::erase_if(*s, [slotId](const Slot& x) { return x.id == slotId; });
+}
 void Engine::clearArea(const Area& a) {
-    for (auto& s : a.slots) unlink(a.id, s.id);
+    for (auto& s : a.slots) unlinkKey(a.id, s.id);
 }
 void Engine::setSub(const wstring& lost, const wstring& use) {
     if (use.empty()) subs.erase(lost);
@@ -285,15 +293,15 @@ MatchResult Engine::match(const Layout& l) const {
     std::set<WinKey> used;
     std::vector<MatchItem> emp;
     std::map<int, const Slot*> slots;
-    for (auto& a : l.areas)
-        for (auto& s : a.slots) {
+    for (int id : l.places())
+        for (auto& s : *l.slotsOf(id)) {
             if (auto w = linked(s.id)) used.insert(w->key);
-            else if (target(l, a) && (s.autoLink || isUnknown(s.exe))) emp.push_back({a.id, s.id, {}}), slots[s.id] = &s;
+            else if ((id == kMinTray || target(l, *l.area(id))) && (s.autoLink || isUnknown(s.exe))) emp.push_back({id, s.id, {}}), slots[s.id] = &s;
         }
     std::map<WinKey, int> cnt;
     for (auto& e : emp)
         for (auto& w : wins)
-            if (w.here && !used.contains(w.key) && w.exe == slots[e.slot]->exe && containsNoCase(w.title, slots[e.slot]->kw) && !isReleased(e.area, w.key))
+            if (w.here && !used.contains(w.key) && w.exe == slots[e.slot]->exe && containsNoCase(w.title, slots[e.slot]->kw) && !isReleased(keyOf(l, e.area), w.key))
                 e.cand.push_back(w.key), ++cnt[w.key];
     MatchResult r;
     for (auto& e : emp) {
@@ -305,13 +313,15 @@ MatchResult Engine::match(const Layout& l) const {
 }
 std::vector<int> Engine::askAreas(const Layout& l, const MatchResult& m) const {
     std::vector<int> need, all;
-    bool any = !m.sure.empty();
+    auto vague = [&](int id) { return std::any_of(m.vague.begin(), m.vague.end(), [&](auto& e) { return e.area == id; }); };
+    bool any = !m.sure.empty() || !winsOf(l.mins).empty();
     for (auto& a : l.areas) {
         any |= !winsOf(a).empty();
         if (!target(l, a) || okEmpty.contains(a.id)) continue;
         all.push_back(a.id);
-        if (a.slots.empty() || std::any_of(m.vague.begin(), m.vague.end(), [&](auto& e) { return e.area == a.id; })) need.push_back(a.id);
+        if (a.slots.empty() || vague(a.id)) need.push_back(a.id);
     }
+    if (vague(kMinTray) && !okEmpty.contains(keyOf(l, kMinTray))) need.push_back(kMinTray);
     return need.empty() && !any ? all : need;
 }
 
@@ -323,7 +333,7 @@ void Engine::resetRun() { links.clear(), released.clear(), okEmpty.clear(), subs
 Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const std::vector<MatchItem>& vague, bool gui) {
     Outcome o;
     for (auto& e : sure)
-        if (!e.cand.empty()) link(e.area, e.slot, e.cand[0]);
+        if (!e.cand.empty()) link(l, e.area, e.slot, e.cand[0]);
     for (auto& id : missing(l)) {
         Note n{true, {}, monInfo(l, id).name + L" 모니터가 연결되어 있지 않습니다. 대신 쓸 모니터를 지정하면 배치할 수 있습니다."};
         for (auto& a : l.areas)
@@ -332,16 +342,38 @@ Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const
     }
     for (auto& e : vague) {
         const Area* a = l.area(e.area);
-        if (!a) continue;
+        auto in = l.slotsOf(e.area);
+        if (!in) continue;
         wstring exe;
-        for (auto& s : a->slots)
+        for (auto& s : *in)
             if (s.id == e.slot) exe = s.exe;
-        wstring p = programOf(*this, exe);
-        o.notes.push_back({true, {a->letter}, gui ? p + L" 창을 선택하지 않았습니다." : isUnknown(exe) ? L"어떤 앱인지 확인할 수 없는 창이라 직접 선택해야 합니다." : L"맞는 " + p + L" 창이 여러 개라 직접 선택해야 합니다."});
+        wstring p = (a ? L"" : L"최소화할 ") + programOf(*this, exe);
+        o.notes.push_back({true, a ? std::vector<wchar_t>{a->letter} : std::vector<wchar_t>{}, gui ? p + L" 창을 선택하지 않았습니다." : isUnknown(exe) ? L"어떤 앱인지 확인할 수 없는 창이라 직접 선택해야 합니다." : L"맞는 " + p + L" 창이 여러 개라 직접 선택해야 합니다."});
     }
     std::vector<Before> before;
     std::vector<WinKey> placed;
     int bigs = 0;
+    for (auto& s : l.mins) {  // 최소화하면 다른 창이 앞으로 나올 수 있어 배치보다 먼저 처리
+        const Window* w = linked(s.id);
+        if (!w) continue;
+        auto skip = [&](const wchar_t* t) { o.notes.push_back({true, {}, L"‘" + label(*w) + L"’ 창은 " + t}); };
+        if (!w->here) { skip(L"다른 데스크톱에 있어 그대로 두었습니다."); continue; }
+        if (w->state == WinState::Full) { skip(L"전체 화면이라 최소화하지 않았습니다."); continue; }
+        if (w->state != WinState::Min) {
+            Before b;
+            if (!os.snapshot(*w, b)) { skip(L"이미 닫혀 건너뛰었습니다."); continue; }
+            b.label = label(*w);
+            if (Fail f = os.minimize(*w); f != Fail::None) {
+                skip(f == Fail::Gone ? L"이미 닫혀 건너뛰었습니다."
+                     : f == Fail::Elevated ? L"관리자 권한으로 실행 중이라 최소화할 수 없습니다. duruduru를 관리자 권한으로 실행하면 최소화할 수 있습니다."
+                     : f == Fail::Hung ? L"응답하지 않아 최소화하지 않았습니다."
+                                       : L"최소화할 수 없어 그대로 두었습니다.");
+                continue;
+            }
+            before.push_back(b);
+        }
+        ++o.minimized;
+    }
     for (auto& a : l.areas) {
         auto r = target(l, a);
         if (!r) continue;
@@ -380,10 +412,14 @@ Outcome Engine::apply(const Layout& l, const std::vector<MatchItem>& sure, const
     }
     os.raise(placed);
     if (!before.empty()) history.push_back(before), trimHistory();
-    o.placed = (int)placed.size();
+    const int moved = (int)placed.size();
+    o.placed = moved + o.minimized;
     o.changed = !before.empty();
     for (auto& n : o.notes) o.skipped += n.skip;
-    o.msg = !o.placed ? L"배치한 창이 없습니다." : o.changed ? L"창 " + std::to_wstring(o.placed) + L"개를 배치했습니다." : L"이미 이 배치대로 놓여 있습니다.";
+    o.msg = !o.placed ? L"배치한 창이 없습니다." : o.changed ? !o.minimized ? L"창 " + std::to_wstring(moved) + L"개를 배치했습니다."
+            : !moved ? L"창 " + std::to_wstring(o.minimized) + L"개를 최소화했습니다."
+                     : L"창 " + std::to_wstring(moved) + L"개를 배치하고 " + std::to_wstring(o.minimized) + L"개를 최소화했습니다."
+        : L"이미 이 배치대로 놓여 있습니다.";
     if (bigs) o.msg += L" " + std::to_wstring(bigs) + L"개는 영역보다 큽니다.";
     if (o.skipped) o.msg += L" " + std::to_wstring(o.skipped) + L"건은 건너뛰었습니다.";
     refresh();
@@ -423,14 +459,14 @@ Quick Engine::quickOpen(const Layout& src, WinKey active) const {
     Quick q;
     q.layout = src;
     MatchResult m = match(src);
-    for (auto& a : src.areas)
-        for (auto& s : a.slots)
+    for (int id : src.places())
+        for (auto& s : *src.slotsOf(id))
             if (auto w = linked(s.id)) q.links[s.id] = w->key;
     for (auto& e : m.sure) q.links[e.slot] = e.cand[0];
     q.need = askAreas(src, m);
     const Window* f = win(active);
     auto h = hereWins();
-    q.sel = f && f->here && !quickLink(q, active).first ? active : quickNext(q);
+    q.sel = f && f->here && !quickLink(q, active).second ? active : quickNext(q);
     if (!q.sel && !h.empty()) q.sel = h[0]->key;
     return q;
 }
@@ -440,34 +476,36 @@ std::pair<Area*, Slot*> Engine::quickLink(Quick& q, WinKey k) const {
             auto i = q.links.find(s.id);
             if (i != q.links.end() && i->second == k) return {&a, &s};
         }
+    for (auto& s : q.layout.mins)
+        if (auto i = q.links.find(s.id); i != q.links.end() && i->second == k) return {nullptr, &s};
     return {nullptr, nullptr};
 }
 WinKey Engine::quickNext(Quick& q) const {
     for (auto w : hereWins())
-        if (!quickLink(q, w->key).first) return w->key;
+        if (!quickLink(q, w->key).second) return w->key;
     return {};
 }
-Area* Engine::quickTake(Quick& q, WinKey k) const {
+int Engine::quickTake(Quick& q, WinKey k) const {
     auto [a, s] = quickLink(q, k);
-    if (!a) return nullptr;
-    int id = s->id;
+    if (!s) return 0;
+    const int id = s->id, from = a ? a->id : kMinTray;
     q.links.erase(id);
-    if (q.added.erase(id)) std::erase_if(a->slots, [id](const Slot& x) { return x.id == id; });
-    return a;
+    if (q.added.erase(id)) std::erase_if(*q.layout.slotsOf(from), [id](const Slot& x) { return x.id == id; });
+    return from;
 }
 void Engine::quickPut(Quick& q, int areaId, WinKey k) const {
-    Area* a = q.layout.area(areaId);
+    auto* to = q.layout.slotsOf(areaId);
     const Window* w = win(k);
-    if (!a || !w || quickTake(q, k) == a) return;  // 같은 영역을 다시 지정하면 할당 취소
+    if (!to || !w || quickTake(q, k) == areaId) return;  // 같은 영역을 다시 지정하면 할당 취소
     Slot *best = nullptr, *any = nullptr;
-    for (auto& s : a->slots)
+    for (auto& s : *to)
         if (!q.links.contains(s.id) && s.exe == w->exe) {
             if (!any) any = &s;
             if (!best && containsNoCase(w->title, s.kw)) best = &s;
         }
     if (!best) best = any;
     if (!best) {
-        best = &*a->slots.insert(a->slots.begin(), makeSlot(w->exe));
+        best = &*to->insert(to->begin(), makeSlot(w->exe));
         q.added.insert(best->id);
     }
     q.links[best->id] = k;
@@ -481,23 +519,25 @@ int Engine::quickCount(const Quick& q) const {
     return n;
 }
 void Engine::quickCommit(const Quick& q) {
-    for (auto& a : q.layout.areas) {
+    for (int id : q.layout.places()) {
+        auto& in = *q.layout.slotsOf(id);
+        const int key = keyOf(q.layout, id);
         bool any = false;
         auto inArea = [&](WinKey k) {
-            return std::any_of(a.slots.begin(), a.slots.end(), [&](const Slot& s) { auto i = q.links.find(s.id); return i != q.links.end() && i->second == k; });
+            return std::any_of(in.begin(), in.end(), [&](const Slot& s) { auto i = q.links.find(s.id); return i != q.links.end() && i->second == k; });
         };
-        for (auto& s : a.slots) {
+        for (auto& s : in) {
             auto old = links.find(s.id);
             auto now = q.links.find(s.id);
             if (old != links.end() && (now == q.links.end() || now->second != old->second)) {
                 WinKey k = old->second;
                 links.erase(old);
-                if (!inArea(k)) release(a.id, k);
+                if (!inArea(k)) release(key, k);
             }
-            if (now != q.links.end()) link(a.id, s.id, now->second), any = true;
+            if (now != q.links.end()) link(q.layout, id, s.id, now->second), any = true;
         }
-        if (any) okEmpty.erase(a.id);
-        else okEmpty.insert(a.id);
+        if (any) okEmpty.erase(key);
+        else okEmpty.insert(key);
     }
 }
 
