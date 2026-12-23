@@ -38,6 +38,7 @@ struct Dialog {
     MatchResult match;
     std::map<int, std::vector<WinKey>> pick;  // 고르기 목록의 첫 자리 → 고른 창
 };
+enum class Boot { Off, On, Blocked };  // Blocked: 등록했지만 Windows 설정에서 꺼 둠
 struct KeyDef {
     std::wstring id, label;
     Hotkey key;
@@ -132,7 +133,7 @@ public:
     void updateKeys(bool warn);
     void toast(const std::wstring& head, const std::wstring& body, const std::wstring& btn = L"", Fn run = nullptr);
     bool persist();
-    bool autoStart() const;
+    Boot autoStart() const;
     void setAutoStart(bool on);
     std::vector<MenuItem> layoutMenu(bool tray);
 

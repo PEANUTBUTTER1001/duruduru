@@ -171,10 +171,19 @@ bool App::persist() {
     if (!ok) toast(L"저장하지 못했습니다", L"디스크 공간과 폴더 권한을 확인한 뒤 다시 저장하세요.");
     return ok;
 }
-static const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-bool App::autoStart() const {
+#ifdef DD_TEST_HOOKS
+#define DD_RUN L"Software\\duruduru-test\\"  // 사용자의 자동 실행 설정을 건드리지 않게 분리
+#else
+#define DD_RUN L"Software\\Microsoft\\Windows\\CurrentVersion\\"
+#endif
+static const wchar_t *kRun = DD_RUN L"Run", *kRunState = DD_RUN L"Explorer\\StartupApproved\\Run";
+Boot App::autoStart() const {
     DWORD n = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, kRun, DD_ID, RRF_RT_REG_SZ, nullptr, nullptr, &n) == ERROR_SUCCESS;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRun, DD_ID, RRF_RT_REG_SZ, nullptr, nullptr, &n) != ERROR_SUCCESS) return Boot::Off;
+    // Windows가 공개하지 않은 형식이므로 알려진 모양(12바이트, 꺼짐은 첫 바이트가 홀수)일 때만 꺼짐으로 봄
+    BYTE b[12]{};
+    n = sizeof b;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunState, DD_ID, RRF_RT_REG_BINARY, nullptr, b, &n) == ERROR_SUCCESS && n == sizeof b && (b[0] & 1) ? Boot::Blocked : Boot::On;
 }
 void App::setAutoStart(bool on) {
     LSTATUS e;
@@ -184,7 +193,15 @@ void App::setAutoStart(bool on) {
         wstring v = L"\"" + wstring(p) + L"\" --tray";
         e = RegSetKeyValueW(HKEY_CURRENT_USER, kRun, DD_ID, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2);
     } else e = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, DD_ID);
-    if (e != ERROR_SUCCESS) toast(L"자동 실행을 바꾸지 못했습니다", L"Windows 설정에서 시작 프로그램을 확인하세요.");
+    bool ok = e == ERROR_SUCCESS;
+    if (ok && on && autoStart() == Boot::Blocked) {  // Windows에서 끈 것은 앱이 바꾸지 않고 설정 화면만 엶
+#ifdef DD_TEST_HOOKS
+        ok = writeFile(dir_ + L"\\opened.txt", "1");
+#else
+        ok = (INT_PTR)ShellExecuteW(nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL) > 32;
+#endif
+    }
+    if (!ok) toast(L"자동 실행을 바꾸지 못했습니다", L"Windows 설정에서 시작 프로그램을 확인하세요.");
 }
 
 // 같은 계정에서 관리자 권한으로 바꿀 수 있는 경우만. 표준 사용자는 다른 계정으로 실행되어 레이아웃이 이어지지 않음
