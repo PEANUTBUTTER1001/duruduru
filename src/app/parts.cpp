@@ -47,7 +47,8 @@ void drawLocator(Surface& u, const Window& w, R r, bool onDark) {
     else u.fill(p, onDark ? T.white : T.loc, 1);
     u.popClip();
 }
-void drawLayout(Surface& u, const Layout& l, R r) {
+void drawLayout(Surface& u, const Layout& l, R r, bool icon) {
+    if (icon && !l.icon.empty()) return u.emoji(l.icon, r, std::round(r.h * .72f));
     MapView v;
     for (auto& a : l.areas)
         if (std::find(v.ids.begin(), v.ids.end(), a.mon) == v.ids.end()) v.ids.push_back(a.mon);

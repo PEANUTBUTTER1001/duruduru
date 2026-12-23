@@ -85,6 +85,10 @@ void Book::rename(const wstring& name) {
     draft.name = name;
     if (auto p = current()) p->name = name;
 }
+void Book::setIcon(const wstring& emoji) {
+    draft.icon = emoji;
+    if (auto p = current()) p->icon = emoji;
+}
 
 // ---- 저장 형식 ----
 static Json key(const Hotkey& k) {
@@ -143,6 +147,7 @@ std::string serialize(const Settings& s, const Book& b) {
         if (l.id == b.draft.id) cur = (int)ls.a.size();
         Json jl = Json::obj(), ms = Json::arr(), as = Json::arr();
         jl.set("name", utf8(l.name)), jl.set("hotkey", key(l.hotkey));
+        if (!l.icon.empty()) jl.set("icon", utf8(l.icon));
         for (auto& [id, m] : l.mons) {
             Json jm = Json::obj();
             jm.set("id", utf8(id)), jm.set("name", utf8(m.real.empty() ? m.name : m.real)), jm.set("full", rect(m.full)), jm.set("work", rect(m.work)), jm.set("dpi", (int)m.dpi);
@@ -183,7 +188,7 @@ LoadResult deserialize(const std::string& text, Settings& s, Book& b) {
     Book nb;
     for (auto& jl : j["layouts"].a) {
         Layout l;
-        l.id = newId(), l.name = wide(jl["name"].s), l.hotkey = key(jl["hotkey"]);
+        l.id = newId(), l.name = wide(jl["name"].s), l.hotkey = key(jl["hotkey"]), l.icon = oneEmoji(wide(jl["icon"].s));
         if (l.name.empty()) l.name = nb.blankName();
         for (auto& jm : jl["monitors"].a) {
             Monitor m;

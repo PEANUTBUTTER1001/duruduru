@@ -121,13 +121,14 @@ void QuickWnd::build() {
     pushClip({x - 4, 0, end - x + 4, 58});
     size_t shown = 0;
     for (auto l : ls) {
-        float w = std::min(220.f, 8 + 42 + 10 + width(l->name, fBold) + 14);
+        const float iw = l->icon.empty() ? 42.f : 28.f;
+        float w = std::min(220.f, 8 + iw + 10 + width(l->name, fBold) + 14);
         if (x + w > end - (shown + 1 < ls.size() ? 40 : 0)) break;
         R b{x, 9, w, 40};
         bool on = l->id == q_.layout.id;
         if (on || hot(b)) fill(b, on ? T.panel2 : T.hover, 6);
-        drawLayout(*this, *l, {b.x + 8, b.y + 6, 42, 27});
-        text(l->name, {b.x + 60, b.y, b.w - 70, b.h}, on ? fBold : fBody, T.ink);
+        drawLayout(*this, *l, {b.x + 8, b.y + 6, iw, 27});
+        text(l->name, {b.x + 18 + iw, b.y, b.w - iw - 28, b.h}, on ? fBold : fBody, T.ink);
         hit(L"l" + to_wstring(l->id), b, [this, id = l->id] { open(id, q_.sel, prev_); });
         x += w + 6, ++shown;
     }
