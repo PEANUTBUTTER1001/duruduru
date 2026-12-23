@@ -104,6 +104,9 @@ LRESULT Editor::onMessage(UINT m, WPARAM w, LPARAM l) {
         case WM_LBUTTONDOWN:
             if (!g_app->capId.empty()) g_app->stopCapture();
             break;
+        case WM_LBUTTONDBLCLK:  // 두 번 눌러 연 대화 상자가 곧바로 닫히지 않게 함
+            if (g_app->dlg.type != Dialog::None && idAt({GET_X_LPARAM(l) / scale(), GET_Y_LPARAM(l) / scale()}) == L"d:dim") return 0;
+            break;
         case WM_RBUTTONUP: {
             if (!g_app->capId.empty()) g_app->stopCapture();
             Pt p{GET_X_LPARAM(l) / scale(), GET_Y_LPARAM(l) / scale()};
@@ -1215,14 +1218,21 @@ float Editor::pickRow(const wstring& id, const Window& w, R r, bool on, bool off
     else hit(id, r, pick, {});
     return r.h + 1;
 }
+static void closeSettings() {
+    App& A = *g_app;
+    A.stopCapture();
+    if (A.dlg.tab == 3 && !A.dlg.err.empty()) return A.dlg.err.clear();  // 저장하지 못한 이름을 알아볼 수 있게 한 번은 유지
+    A.dlg = {};
+}
 void Editor::dialog(R all) {
     App& A = *g_app;
     Dialog& d = A.dlg;
     fill(all, Color{0x061416}.alpha(.55f));
     HitOpt block;
     block.focus = false;
-    hit(L"d:dim", all, nullptr, block);
     const bool set = d.type == Dialog::Settings, guide = d.type == Dialog::Help;
+    auto close = [] { g_app->dlg = {}; };
+    hit(L"d:dim", all, set ? Fn(closeSettings) : Fn(close), block);  // 바깥을 누르면 취소와 같음
     float w = std::min(set || guide ? 720.f : 500.f, all.w - 32), in = w - 44, maxBody = all.h - 32 - 60 - 62;
     // 내용 높이는 종류별로 계산
     float bh = 0, bodyText = d.body.empty() ? 0 : measure(d.body, fBody, in).height + 14;
@@ -1260,7 +1270,6 @@ void Editor::dialog(R all) {
     float x = b.x + 22, y = b.y + 54;
     text(d.title, {x, b.y + 18, in, 28}, fTitle, T.ink);
     auto err = [&](float ey) { if (!d.err.empty()) text(d.err, {x, ey, in, 40}, fSmall, T.danger, kWrap | kTop); };
-    auto close = [] { g_app->dlg = {}; };
     struct F { const wchar_t* t; Btn k; Fn f; bool on; };
     std::vector<F> ft;
     if (set) return settings(b);
@@ -1553,12 +1562,8 @@ void Editor::settings(R b) {
         y += 51;
     }
     endScroll(y - y0);
-    button(L"d:done", {b.r() - 22 - 62, b.b() - 48, 62, 32}, L"완료", Btn::Primary, [] {
-        App& A = *g_app;
-        A.stopCapture();
-        if (A.dlg.tab == 3 && !A.dlg.err.empty()) return A.dlg.err.clear();  // 저장하지 못한 이름을 알아볼 수 있게 한 번은 유지
-        A.dlg = {};
-    });
+    button(L"d:done", {b.r() - 22 - 62, b.b() - 48, 62, 32}, L"완료", Btn::Primary, closeSettings);
+    iconBtn(L"d:x", {b.r() - 44, b.y + 18, 28, 28}, "x", L"닫기", closeSettings);
 }
 
 }  // namespace dd
