@@ -98,12 +98,18 @@ class Other:
     def kill(s): s.k.TerminateProcess(s.p, 0)
     def wait(s): s.k.WaitForSingleObject(s.p, 5000)
 
-kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '110'])
+kid = subprocess.Popen([os.path.join(B, 'win_tests.exe'), 'child', '115'])
 time.sleep(.6)
 ENV = {**os.environ, 'DD_TEST_DIR': DIR, 'DD_TEST_PID': str(kid.pid), 'DD_THEME': THEME}
 app = start(); fg = U.GetForegroundWindow()
 def main():
     e = View(ED)
+    # 처음 실행하면 도움말을 한 번 자동으로 표시
+    check('첫 실행 도움말', e.has('1. 자리 만들기') and e.has('3. 적용하기')); e.shot('64-help-start'); check('도움말만 보고는 레이아웃 없음', data()['layouts'] == [])
+    for i in range(1, 6): e.click(f'd:t{i}'); check(f'도움말 {i}', len(e.load().T) > 8 and 'd:done' in e.H); e.shot(f'{64 + i}-help-{i}')
+    e.click('d:t3'); check('도움말에 현재 단축키', e.has('Ctrl+Alt+Shift+A'), e.T); e.click('d:done'); check('도움말 닫기', not e.has('배치 적용')); e.key(0x70); check('F1로 열기', e.has('1. 자리 만들기')); hot(4); check('도움말 중 단축키 실행', bool(find(QK)) and not e.has('1. 자리 만들기')); hot(4)
+    e.click('find'); f = wait(lambda: e.load().E); send(f[2], 0x100, 0x70); check('입력 중 F1', e.has('1. 자리 만들기')); e.key(27)
+    e.click('help'); check('버튼으로 열기', e.has('1. 자리 만들기')); e.key(27); check('Esc로 닫기', not e.has('1. 자리 만들기'))
     mons = [k for k in e.H if k.startswith('t') and k.endswith('0')]
     check('시험 창 5개', e.has('5개')); check('목록에 위치 문구 없음', not e.has('왼쪽 위') and e.has('dd 다른 창'), e.T); check('첫 안내', e.has('기본 배치로 시작하세요')); e.shot('01-first')
     # 기본 배치, 창 넣기, 적용, 복원
@@ -116,7 +122,7 @@ def main():
     e.shot('03-applied'); e.click('s:undo'); time.sleep(.1); check('되돌리기', [vis(h) for h in hw] == before)
     e.click('apply')
     # 저장과 형식
-    check('저장 전 파일 없음', not os.path.exists(DATA)); e.click('save'); check('저장됨 표시', e.has('저장됨')); d = data()
+    check('저장 전 레이아웃 없음', data()['layouts'] == []); e.click('save'); check('저장됨 표시', e.has('저장됨')); d = data()
     check('형식 버전', d['version'] == 1 and len(d['layouts'][0]['areas']) == 2); check('창 제목 미저장', 'dd ' not in open(DATA, encoding='utf-8').read())
     # 수치, 비율
     e.click(e.ids('sel')[0]); e.type('f2', '1000'); check('너비 입력', e.has('1000 ×') or e.has('1000')); e.type('f0', '99999'); check('범위 안내', e.has('화면 안에 들어가도록'))
@@ -155,7 +161,8 @@ def main():
     e.click('settings'); hot(4); check('설정 중 단축키 실행', bool(find(QK)) and not e.has('빠른 배치 열기')); hot(4)
     e.click('addnum'); hot(4); check('답이 필요한 대화 상자 유지', not find(QK) and e.has('수치로 영역 추가')); e.key(27)
     # 작은 크기
-    U.SetWindowPos(e.h, 0, 0, 0, 940, 560, 0x16); time.sleep(.1); e.shot('18-small'); e.load(); cap = e.H['settings']; check('작은 창 버튼 겹침 없음', cap[0] > e.H['layouts'][0] + e.H['layouts'][2])
+    U.SetWindowPos(e.h, 0, 0, 0, 940, 560, 0x16); time.sleep(.1); e.shot('18-small'); e.load(); cap = e.H['help']; check('작은 창 버튼 겹침 없음', cap[0] > e.H['layouts'][0] + e.H['layouts'][2])
+    e.click('help'); e.shot('70-help-small'); e.key(27)
     U.SetWindowPos(e.h, 0, 0, 0, 1280, 780, 0x16)
     # 닫기, 중복 실행, 재시작
     mem = lambda: int(subprocess.run(['powershell', '-NoProfile', '-c', f'(Get-Process -Id {app.pid}).PrivateMemorySize64'], capture_output=True, text=True).stdout)
@@ -169,7 +176,7 @@ try:
     if app.poll() is None and e: v = View(ED); v.has('변경한 내용') and v.click('d:b1')
     check('정상 종료', wait(lambda: app.poll() is not None) is not None)
     # 재시작, 손상 파일, 새 형식
-    app = start(); e = View(ED); check('재시작 후 레이아웃', e.has('저장됨')); check('재시작 후 복원 없음', 'restore' not in e.H)
+    app = start(); e = View(ED); check('재시작 후 도움말 자동 표시 없음', not e.has('1. 자리 만들기')); check('재시작 후 레이아웃', e.has('저장됨')); check('재시작 후 복원 없음', 'restore' not in e.H)
     # 후보가 여러 개: 편집 창에서는 선택 대화 상자, 단축키에서는 빠른 배치
     hs = finds_kid(); old = [vis(h) for h in hs]
     e.click('apply'); check('창 선택 요청', e.has('배치할 창을 선택하세요')); m = e.ids('d:m'); check('후보 표시', len(m) >= 5, m); e.click(m[0]); e.shot('20-match')
@@ -279,7 +286,7 @@ try:
     e.click('apply'); check('건너뛴 이유', e.has('배치하지 못') or e.has('연결') ); check('분리 시 이동 없음', [vis(h) for h in hs] == old); e.shot('23-skipped'); app.kill(); app.wait(); open(DATA, 'w', encoding='utf-8').write(keep)
     good = open(DATA, encoding='utf-8').read(); open(DATA, 'w').write('{broken'); app = start(); t = View(TS); check('손상 안내', t.has('손상')); check('손상 파일 보관', any(f.endswith('.bak') for f in os.listdir(DIR))); app.kill(); app.wait()
     open(DATA, 'w', encoding='utf-8').write('{"version": 9}'); app = start(); t = View(TS); check('새 형식 안내', t.has('더 새로운 버전')); View(ED).click('settings'); v = View(ED); v.click('kxc:0'); check('새 형식 보존', open(DATA).read() == '{"version": 9}'); app.kill(); app.wait()
-    os.remove(DATA); app = start(); e = View(ED); k = [k for k in e.ids('w') if k[1:].isdigit()][0]; e.drag(e.pt(k, .3), e.pt('canvas', .4, .45)); check('첫 화면에서 끌어 추가', len(e.ids('ar')) == 1 and e.has('영역 A') and e.has('만들고'), e.T); app.kill(); app.wait()
+    os.remove(DATA); app = start(); e = View(ED); check('설정 파일이 없으면 도움말', e.has('1. 자리 만들기')); e.click('d:done'); k = [k for k in e.ids('w') if k[1:].isdigit()][0]; e.drag(e.pt(k, .3), e.pt('canvas', .4, .45)); check('첫 화면에서 끌어 추가', len(e.ids('ar')) == 1 and e.has('영역 A') and e.has('만들고'), e.T); app.kill(); app.wait()
     app = start('--tray'); time.sleep(.5); check('트레이로 시작', app.poll() is None and not find(ED))
 finally:
     for p in (app, kid):

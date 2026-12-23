@@ -123,6 +123,7 @@ bool Editor::onKey(UINT vk) {
         if (vk == VK_ESCAPE) { A.dlg = {}; return true; }
         return false;
     }
+    if (vk == VK_F1) { A.openHelp(); return true; }
     if (vk == VK_ESCAPE && A.draw) { A.draw = false; return true; }
     bool ctrl = GetKeyState(VK_CONTROL) < 0;
     if (ctrl && vk == 'S') { if (A.book.dirty()) A.save(); return true; }
@@ -279,6 +280,9 @@ void Editor::topBar(R r) {
     button(L"restore", {e, 10, 76, 32}, L"복원", Btn::Flat, [] { g_app->restore(true); }, !A.engine.history.empty(), "undo", keyText(A.set.keys[kRestore]));
     e -= 8 + 76;
     button(L"settings", {e, 10, 76, 32}, L"설정", Btn::Flat, [] { g_app->openSettings(); }, true, "gear");
+    const bool wide = e - 8 - 88 - cx > 60;  // 창을 끌어 옮길 자리를 남기고, 좁으면 그림만 표시
+    e -= 8 + (wide ? 88 : 32);
+    button(L"help", {e, 10, wide ? 88.f : 32.f, 32}, wide ? L"도움말" : L"", Btn::Flat, [] { g_app->openHelp(); }, true, "help", wide ? L"F1" : L"도움말 (F1)");
     caption_ = {cx, 0, std::max(0.f, e - cx), 52};
 }
 
@@ -1199,14 +1203,15 @@ void Editor::dialog(R all) {
     HitOpt block;
     block.focus = false;
     hit(L"d:dim", all, nullptr, block);
-    bool set = d.type == Dialog::Settings;
-    float w = std::min(set ? 720.f : 500.f, all.w - 32), in = w - 44, maxBody = all.h - 32 - 60 - 62;
+    const bool set = d.type == Dialog::Settings, guide = d.type == Dialog::Help;
+    float w = std::min(set || guide ? 720.f : 500.f, all.w - 32), in = w - 44, maxBody = all.h - 32 - 60 - 62;
     // 내용 높이는 종류별로 계산
     float bh = 0, bodyText = d.body.empty() ? 0 : measure(d.body, fBody, in).height + 14;
     auto here = A.engine.hereWins();
     wstring intro;
     switch (d.type) {
         case Dialog::Settings: bh = std::min(470.f - 122, maxBody); break;
+        case Dialog::Help: bh = std::min(452.f, maxBody); break;
         case Dialog::Confirm: bh = bodyText + 4; break;
         case Dialog::Name: bh = 40.f + (d.err.empty() ? 0 : 24); break;
         case Dialog::AddNum: bh = 154.f + (d.err.empty() ? 0 : 44); break;
@@ -1239,6 +1244,7 @@ void Editor::dialog(R all) {
     struct F { const wchar_t* t; Btn k; Fn f; bool on; };
     std::vector<F> ft;
     if (set) return settings(b);
+    if (guide) return help(b);
     if (d.type == Dialog::Confirm) {
         text(d.body, {x, y, in, bodyText}, fBody, T.ink2, kWrap | kTop);
         for (auto& k : d.btns) ft.push_back({k.text.c_str(), k.kind, [f = k.run] { g_app->dlg = {}; f(); }, true});
@@ -1366,20 +1372,24 @@ void Editor::dialog(R all) {
         fx -= 8;
     }
 }
-void Editor::settings(R b) {
-    App& A = *g_app;
-    Dialog& d = A.dlg;
-    static const struct { const char* g; const wchar_t* t; } tabs[] = {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}};
-    float top = b.y + 54, bot = b.b() - 62;
-    for (int i = 0; i < 4; ++i) {
+void Editor::sideTabs(R b, const std::vector<NavTab>& tabs) {
+    const float top = b.y + 54, bot = b.b() - 62;
+    for (int i = 0; i < (int)tabs.size(); ++i) {
         R t{b.x + 10, top + 6 + i * 36, 152, 34};
-        if (d.tab == i) fill(t, T.panel2, 6);
+        const bool on = g_app->dlg.tab == i;
+        if (on) fill(t, T.panel2, 6);
         else if (hot(t)) fill(t, T.hover, 6);
-        glyph(tabs[i].g, t.x + 12, t.y + 9, 16, T.ink);
-        text(tabs[i].t, {t.x + 37, t.y, t.w - 40, t.h}, {13, d.tab == i ? 600 : 400}, T.ink);
+        glyph(tabs[i].glyph, t.x + 12, t.y + 9, 16, T.ink);
+        text(tabs[i].text, {t.x + 37, t.y, t.w - 40, t.h}, {13, on ? 600 : 400}, T.ink);
         hit(L"d:t" + to_wstring(i), t, [i] { g_app->stopCapture(), g_app->dlg.tab = i, g_app->dlg.err.clear(); });
     }
     line({b.x + 172, top}, {b.x + 172, bot}, T.line);
+}
+void Editor::settings(R b) {
+    App& A = *g_app;
+    Dialog& d = A.dlg;
+    sideTabs(b, {{"keys", L"단축키"}, {"tpl", L"레이아웃 단축키"}, {"gear", L"일반"}, {"mon", L"모니터 이름"}});
+    float top = b.y + 54, bot = b.b() - 62;
     R box{b.x + 173, top, b.w - 175, bot - top};
     float x = b.x + 194, w = b.w - 216, y0 = top - scroll(L"set" + to_wstring(d.tab), box), y = y0;
     if (d.tab < 2) {
