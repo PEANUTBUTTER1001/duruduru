@@ -7,8 +7,9 @@ Source of Truth: `CMakeLists.txt`, `build.ps1` · 이 문서는 사용자 승인
 - 설치: 별도 의존성 설치 없음. Visual Studio Build Tools(C++) 필요, 화면 시험에는 Python과 Pillow 필요
 - 앱 빌드: `./build.ps1 -Target duruduru`
 - 기본 시험(core·win): `./build.ps1 -Test`
-- 화면 시험 빌드: `./build.ps1 -Target duruduru_uitest`
+- 화면 시험 빌드: `./build.ps1 -Target duruduru_uitest,win_tests`
 - 화면 시험: `python tests/ui_tests.py build/Release light`, 어두운 화면은 끝의 light를 dark로 바꿔 실행
+- 설치 파일: `./build.ps1 -Target duruduru -Installer` (Inno Setup 6.3 이상 필요)
 - 정적 검사: 별도 도구 없음. 컴파일러 경고(/W4)로 확인
 
 ## 2. 구조 지도
@@ -40,6 +41,7 @@ Source of Truth: `CMakeLists.txt`, `build.ps1` · 이 문서는 사용자 승인
 | Windows 창·모니터 API 호출 | `src/win/platform.cpp` |
 | 편집 창 / 빠른 배치 / 도움말 화면 | `src/app/editor.cpp` / `src/app/quick.cpp` / `src/app/help.cpp` |
 | 여러 화면이 쓰는 그림 / 버튼·입력란 / 색·아이콘 | `src/app/parts.cpp` / `src/app/surface.cpp` / `src/app/gfx.cpp` |
+| 설치·제거 동작 | `installer/duruduru.iss` |
 
 ## 5. 새 기능 레시피
 - [목표] (R8) 작업 전에 관련 코드의 책임·의존성·기존 관례를 확인하고 아래 순서를 따른다. 일반적인 모범 사례를 이유로 현재 구조를 일괄 교체하지 않는다.
@@ -56,7 +58,8 @@ Source of Truth: `CMakeLists.txt`, `build.ps1` · 이 문서는 사용자 승인
 | 규칙 | 파일 | 사유 |
 |---|---|---|
 | R2 | `src/app/gfx.cpp` | 밝은·어두운 모드를 레지스트리와 환경변수에서 읽고 다른 프로그램의 아이콘을 조회함 |
-| R2 | `src/app/surface.cpp` | 화면 시험용 빌드에서만 환경변수를 읽고 화면 내용을 파일로 기록 |
+| R2 | `src/app/surface.cpp` | 화면 시험용 빌드에서만 환경변수를 읽고 화면 내용을 파일로 기록하며, 활성화된 창이 다른 프로그램의 것인지 확인함 |
+| R2 | `src/app/quick.cpp` | 이전에 쓰던 창의 모니터에 빠른 배치를 띄우고, 닫을 때 그 창을 다시 활성화함 |
 
 ## 7. 하지 말 것
 - [목표] (R7) 인터페이스·유스케이스·모듈·공통 컴포넌트는 구현이 2개 이상이거나 테스트 대역이 실제로 필요할 때만 만들고, 추가할 때는 해결할 문제(현재의 결합, 중복, 테스트 어려움, 변경 영향)를 밝힌다.
@@ -64,10 +67,12 @@ Source of Truth: `CMakeLists.txt`, `build.ps1` · 이 문서는 사용자 승인
 - 유스케이스 위에 서비스 계층을 한 겹 더 두지 않는다.
 - "나중을 위한" 인터페이스·기반 클래스·범용 헬퍼를 만들지 않는다.
 - 자동 수집한 창 제목·폴더 경로·창 핸들을 저장 파일에 기록하지 않는다.
-- 자동 배치, 프로그램 실행, 플러그인·스크립트 기능을 넣지 않는다.
+- 자동 배치, 프로그램 실행, 플러그인·스크립트 기능을 넣지 않는다. duruduru 다시 실행과 Windows 설정 화면 열기는 예외로 둔다.
+- 사용자가 Windows 설정에서 정한 선택을 앱이 바꾸지 않는다.
+- `docs/PRODUCT_PLAN.md`는 저장소에 올리지 않는다. 저장소가 공개되어 있다.
 - `build.ps1`의 `-Run`은 사용자가 쓰는 duruduru를 종료하므로 사용자 요청 없이 실행하지 않는다.
-- 화면 시험의 light와 dark를 동시에 실행하지 않는다. 단일 실행 잠금과 전역 단축키가 충돌한다.
-- 프로젝트 고유 함정: (사람이 작성)
+- 화면 시험은 한 번에 하나만 실행한다. light와 dark, 다른 작업 폴더의 화면 시험을 동시에 실행하면 단일 실행 잠금과 전역 단축키가 충돌한다.
+- 프로젝트 고유 함정: 실행 중인 `duruduru.exe`는 덮어쓸 수 없어 빌드가 실패한다. 앱을 종료하지 말고 파일 이름을 바꾼 뒤 빌드한다.
 
 ## 8. 완료 조건
 시험 범위는 바뀐 동작으로 정한다. 핵심 기능(창 배치·복원·연결·저장·단축키)에 영향이 거의 없는 변경에는 전체 시험을 실행하지 않는다.
@@ -75,6 +80,7 @@ Source of Truth: `CMakeLists.txt`, `build.ps1` · 이 문서는 사용자 승인
 | 변경 | 실행할 확인 |
 |---|---|
 | 문서·주석 | 시험 없음 |
+| 시험 코드나 시험용 빌드 전용 코드만 변경 | 해당 시험만 실행. 화면 시험이면 light·dark 각 1회 |
 | 화면 표시만 변경(문구, 색, 간격, 아이콘, 요소 위치) | 앱 빌드 + 바뀐 화면만 캡처해 확인. core·win·화면 시험은 실행하지 않음 |
 | 한 화면의 조작 변경(버튼·메뉴 추가 등, 기존 명령 호출) | 앱 빌드 + 바뀐 조작만 확인 |
 | 유스케이스·도메인·포트·인프라, 저장 형식, 조립의 명령·단축키 | 기본 시험 + 화면 시험 light·dark 각 1회 |
