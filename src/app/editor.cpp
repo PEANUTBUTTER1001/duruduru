@@ -339,7 +339,7 @@ void Editor::windowList(R r) {
             wstring name = A.engine.label(*w);
             auto [a, s] = A.engine.linkOf(A.draft(), w->key);
             float right = row.r() - 8, pw = s ? 22.f : 44.f;
-            R put{right - pw, mid - 13, pw, 26};
+            R put{right - 44, mid - 13, pw, 26};
             R lo{right - 44 - 9 - 46, mid - 14, 46, 28};
             const float tw = lo.x - row.x - 17;
             wstring show = name;
@@ -374,6 +374,8 @@ void Editor::windowList(R r) {
                 R t{put.x, mid - 11, 22, 22};
                 a ? tag(a->letter, t) : drawMinTag(*this, t);
                 hit(L"p" + id, t, choose, {a ? L"다른 영역으로 옮기기" : L"적용할 때 최소화. 눌러서 옮기기"});
+                const int at = a ? a->id : kMinTray;
+                iconBtn(L"wx" + id, {right - 20, mid - 12, 24, 24}, "x", A.placeName(at) + L"에서 빼기", [at, sid = s->id] { g_app->removeSlot(at, sid); });
             } else button(L"p" + id, put, L"넣기", Btn::Mini, choose, true, nullptr, L"영역에 넣기");
         }
     }
@@ -643,7 +645,7 @@ void Editor::minTray(R r) {
         h.tip = name, h.focus = false;
         if (w) h.down = [this, pick, k = w->key](Pt p) { pick(), dragWindow(k, p); };
         hit(L"mc" + id, c, w ? Fn{} : Fn{pick}, h);
-        iconBtn(L"mx" + id, {c.r() - 27, cy - 13, 26, 26}, "x", L"최소화 칸에서 빼기", [sid = s.id] { g_app->removeMin(sid); }, true, T.onBrand);
+        iconBtn(L"mx" + id, {c.r() - 27, cy - 13, 26, 26}, "x", L"최소화 칸에서 빼기", [sid = s.id] { g_app->removeSlot(kMinTray, sid); }, true, T.onBrand);
     }
 }
 void Editor::snackBar(R r, bool) {
@@ -789,7 +791,15 @@ void Editor::areaMenu(int id, R at) {
     c.off = g_app->engine.winsOf(*a).empty();
     MenuItem d{L"영역 삭제", "del", [id] { g_app->deleteArea(id); }};
     d.danger = true;
-    menu(at, {c, d});
+    std::vector<MenuItem> v;
+    if (!a->slots.empty()) v.push_back(menuHead(g_app->placeName(id) + L"에서 빼기"));
+    for (auto& s : a->slots) {
+        const Window* w = g_app->engine.linked(s.id);
+        v.push_back({w ? g_app->engine.label(*w) : g_app->programName(s.exe) + L" 자리", "x", [id, sid = s.id] { g_app->removeSlot(id, sid); }});
+    }
+    if (!v.empty()) v.push_back(menuLine());
+    v.push_back(c), v.push_back(d);
+    menu(at, v);
 }
 void Editor::downOnCanvas(Pt p) {
     App& A = *g_app;
@@ -1159,7 +1169,7 @@ void Editor::slotMenu(int area, int slot, R at) {
     }
     if (area == kMinTray) {
         if (!v.empty()) v.push_back(menuLine());
-        MenuItem d{L"최소화 칸에서 빼기", "del", [=] { g_app->removeMin(slot); }};
+        MenuItem d{L"최소화 칸에서 빼기", "del", [=] { g_app->removeSlot(kMinTray, slot); }};
         d.danger = true;
         v.push_back(d);
     } else if (!w) {
