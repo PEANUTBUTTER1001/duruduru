@@ -527,13 +527,14 @@ wstring App::placeName(int id) {
     const Area* a = area(id);
     return id == kMinTray ? L"최소화 칸" : a ? L"영역 " + wstring(1, a->letter) : L"";
 }
-void App::removeMin(int slot) {
+void App::removeSlot(int id, int slot) {
+    if (!draft().slotsOf(id)) return;
     const Window* w = engine.linked(slot);
     const wstring name = w ? L"‘" + engine.label(*w) + L"’ 창을" : L"자리를";
     Snap s = snapOf(*this);
-    engine.remove(draft(), kMinTray, slot);
+    engine.remove(draft(), id, slot);
     cond = 0;
-    say(name + L" 최소화 칸에서 뺐습니다.", false, s);
+    say(name + L" " + placeName(id) + L"에서 뺐습니다.", false, s);
     redraw();
 }
 bool App::hasWindows() {

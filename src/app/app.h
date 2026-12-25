@@ -110,7 +110,7 @@ public:
     int addArea(const std::wstring& mon, Rect r);  // 만들지 못하면 0
     void addWindow(const std::wstring& mon, Rect r, WinKey w);  // 창을 넣은 새 영역
     void deleteArea(int id);
-    void removeMin(int slot);  // 최소화 칸에서 빼기
+    void removeSlot(int area, int slot);  // 영역이나 최소화 칸에서 빼기. 자리까지 제거
     std::wstring placeName(int area);  // '영역 A' 또는 '최소화 칸'
     void resetWindows();  // 보고 있는 모니터의 영역에서 넣은 프로그램을 모두 비움. 전체 보기에서는 최소화 칸도 비움
     bool hasWindows();
