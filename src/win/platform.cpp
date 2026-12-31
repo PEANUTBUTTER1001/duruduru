@@ -376,7 +376,8 @@ void WinPlatform::raise(const std::vector<WinKey>& front) {
     for (auto i = want.rbegin(); i != want.rend(); ++i) {
         if (IsHungAppWindow(*i)) continue;
         constexpr UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-        SetWindowPos(*i, HWND_TOPMOST, 0, 0, 0, 0, f), SetWindowPos(*i, HWND_NOTOPMOST, 0, 0, 0, 0, f);
+        // 카카오톡 광고처럼 본창을 따라 '항상 위'가 된 딸린 창도 함께 풀리도록 해제할 때는 SWP_NOOWNERZORDER 제외
+        SetWindowPos(*i, HWND_TOPMOST, 0, 0, 0, 0, f), SetWindowPos(*i, HWND_NOTOPMOST, 0, 0, 0, 0, f & ~SWP_NOOWNERZORDER);
     }
 }
 Fail WinPlatform::restore(const Before& b) {
